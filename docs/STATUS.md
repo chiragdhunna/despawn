@@ -36,12 +36,12 @@ PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts
 
 ## Not verified
 
-- Real printers, real shop PCs and the browser print dialog. The print tests generate PDFs through Chromium CDP with print media and a paper-sized viewport. PyMuPDF checks the sheet count, dimensions, raster and absence of browser header/footer text. Install it with `python -m pip install pymupdf` before running `pnpm e2e`.
+- Real printers, real shop PCs and the browser print dialog. The print tests generate PDFs through Chromium CDP with print media and a paper-sized viewport. PyMuPDF checks the sheet count, dimensions, raster and absence of browser header/footer text. Install the pinned test dependency with `python -m pip install -r e2e/requirements.txt` before running `pnpm e2e` locally.
 - Chrome 109 on Windows 7. The viewer bundle is verified to be valid ES2018 and uses no newer APIs, but it has not been run on that browser.
 - Firefox, Safari, iOS, and real phones. The print matrix ran in Chromium on Windows. Phone-direct output was checked in Chromium with a mobile viewport, with Android and iOS printer discovery and physical output still unverified.
 - Password-protected PDFs (the prompt exists, the path has no automated test).
 - The Docker image and compose file (no Docker was available when they were written).
-- GitHub Actions on GitHub's runners. Run the browser suite locally with `pnpm e2e`.
+- GitHub Actions now includes the Chromium suite and viewer bundle guard. The CI run on GitHub is verified separately from local tests.
 - Hindi strings, which were written without native review.
 
 ## Known limits (by design)

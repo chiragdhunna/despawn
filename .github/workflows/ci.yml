@@ -6,9 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,5 +41,21 @@ jobs:
       - name: Test
         run: pnpm test
 
-      - name: Build
-        run: pnpm build
+      - name: Set up Python for PDF inspection
+        uses: actions/setup-python@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: e2e/requirements.txt
+
+      - name: Install PDF inspection tools
+        run: python -m pip install -r e2e/requirements.txt
+
+      - name: Install Chromium and system libraries
+        run: pnpm --filter @despawn/e2e exec playwright-core install --with-deps chromium
+
+      - name: Build and test in Chromium
+        run: pnpm e2e
+
+      - name: Check the viewer bundle
+        run: pnpm check:viewer
