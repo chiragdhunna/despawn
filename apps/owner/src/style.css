@@ -205,6 +205,10 @@ p {
   background: linear-gradient(transparent, var(--bg) 30%);
   margin-top: auto;
 }
+.print-choices {
+  display: grid;
+  gap: var(--s-3);
+}
 .field {
   display: grid;
   gap: var(--s-2);

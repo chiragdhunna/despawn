@@ -89,24 +89,26 @@ async function sheetFor(
 ): Promise<HTMLCanvasElement> {
   const rendered = [];
   const imgs: SourceImage[] = [];
-  for (const i of group) {
-    const r = await source.renderPage(i, renderDpi);
-    rendered.push(r);
-    imgs.push({ image: r.canvas, width: r.width, height: r.height });
+  try {
+    for (const i of group) {
+      const r = await source.renderPage(i, renderDpi);
+      rendered.push(r);
+      imgs.push({ image: r.canvas, width: r.width, height: r.height });
+    }
+    return composeSheet(imgs, {
+      paper: o.paper,
+      landscape: o.landscape,
+      dpi: sheetDpi,
+      layout: o.layout,
+      mode: o.mode,
+      watermark: buildWatermarkText({ purpose: o.purpose, date: todayISO(), ref, style: o.style }),
+      density: o.density,
+      opacity: o.opacity,
+      autoCrop: o.autoCrop,
+    });
+  } finally {
+    rendered.forEach((r) => release(r.canvas));
   }
-  const sheet = composeSheet(imgs, {
-    paper: o.paper,
-    landscape: o.landscape,
-    dpi: sheetDpi,
-    layout: o.layout,
-    mode: o.mode,
-    watermark: buildWatermarkText({ purpose: o.purpose, date: todayISO(), ref, style: o.style }),
-    density: o.density,
-    opacity: o.opacity,
-    autoCrop: o.autoCrop,
-  });
-  rendered.forEach((r) => release(r.canvas));
-  return sheet;
 }
 
 /** Low-resolution preview of the first sheet, drawn exactly like the final one. */
@@ -137,15 +139,23 @@ export async function buildSheets(
   const mime = o.mode === 'bw' ? 'image/png' : 'image/jpeg';
   const pages: Uint8Array[] = [];
   const infos: Manifest['pages'][number][] = [];
-  for (let n = 0; n < groups.length; n++) {
-    onProgress(n, groups.length);
-    const sheet = await sheetFor(source, groups[n] ?? [], o, ref, dpi, dpi);
-    const bytes = await encodeCanvas(sheet, mime, 0.88);
-    infos.push({ width: sheet.width, height: sheet.height, mime, byteLength: bytes.length });
-    pages.push(bytes);
-    release(sheet);
+  try {
+    for (let n = 0; n < groups.length; n++) {
+      onProgress(n, groups.length);
+      const sheet = await sheetFor(source, groups[n] ?? [], o, ref, dpi, dpi);
+      try {
+        const bytes = await encodeCanvas(sheet, mime, 0.88);
+        infos.push({ width: sheet.width, height: sheet.height, mime, byteLength: bytes.length });
+        pages.push(bytes);
+      } finally {
+        release(sheet);
+      }
+    }
+    onProgress(groups.length, groups.length);
+  } catch (error) {
+    pages.forEach((bytes) => bytes.fill(0));
+    throw error;
   }
-  onProgress(groups.length, groups.length);
   const wm = buildWatermarkText({ purpose: o.purpose, date: todayISO(), ref, style: o.style });
   return {
     pages,

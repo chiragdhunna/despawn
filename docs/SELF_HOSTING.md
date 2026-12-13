@@ -36,6 +36,8 @@ A phone opening `http://192.168.x.x:8080` is **not** a secure page, so the brows
 2. **Chrome flag for development only.** On Android Chrome open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add `http://192.168.x.x:8080` (your computer's address), enable it and relaunch. On the shop laptop you can open the same link but replace the address with `http://localhost:8080`, which browsers always treat as secure.
 3. **Your own domain with HTTPS** (see the Caddy example above).
 
+In Prepare, choose **Print from my phone** when the phone can connect directly to a physical printer. Android uses the phone's print service. On Apple devices use an AirPrint printer on the same network. The app keeps the print job off the relay and does not send a shop link. Any decision to use the phone's Save to PDF option is yours. [Android printing](https://support.google.com/chrome/answer/1069693?co=GENIE.Platform%3DAndroid) · [AirPrint](https://support.apple.com/en-us/109349)
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -69,3 +71,7 @@ Encrypted bundles (deleted when downloaded, when the session ends, or when the p
 - Back up nothing. There is nothing worth keeping.
 - If you serve a public instance, publish a privacy notice and add an abuse contact. The relay cannot inspect content, so rely on the size, time and rate limits.
 - The Dockerfile and compose file are untested builds on the author's machine. Report problems.
+
+## Optional managed setup for partner shops
+
+A shop that manages its Chrome installation can set `PrinterTypeDenyList` to include `pdf` and remove Chrome's built-in Save as PDF destination. Configure operating-system PDF printers separately. Silent kiosk printing sends jobs to the configured default printer and skips the usual controls for options such as duplex and colour. These changes require access to the shop computer and leave screenshots and cameras outside the policy's control. [Chrome printer destination policy](https://chromium.googlesource.com/chromium/src/+/HEAD/components/policy/resources/templates/policy_definitions/Printing/PrinterTypeDenyList.yaml) · [Chrome silent printing policy](https://chromeenterprise.google/policies/silent-printing-enabled/)

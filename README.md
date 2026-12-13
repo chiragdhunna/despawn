@@ -17,9 +17,13 @@
 
 You need to print your PAN card, Aadhaar, passport or a bank statement at a photocopy shop. You send the file over WhatsApp, the shopkeeper prints it, and the file stays in his Downloads folder, his WhatsApp backup and his recycle bin. You can ask him to delete it, but you cannot check, and you will be at a different shop next time.
 
-## The idea
+## Choose how to print
 
-**Never hand the shop a file. Hand it a link that is dead unless you approve it live from your phone.**
+**Print from my phone** sends the watermarked pages through your phone's print dialog. Use it when your phone can connect directly to a trusted physical printer. Despawn creates no link and makes no relay upload in this mode. The printer can still retain a job depending on its settings. [Android printing](https://support.google.com/chrome/answer/1069693?co=GENIE.Platform%3DAndroid) · [AirPrint](https://support.apple.com/en-us/109349)
+
+**Create a shop link** works with a shop's existing browser and printer. Send the link over WhatsApp or another channel, then approve at the counter.
+
+### Shop link flow
 
 1. On your phone, Despawn flattens the document into page images, adds a purpose watermark, and encrypts the pages.
 2. You give the shop a link (WhatsApp is fine, the link carries no file and no file key).

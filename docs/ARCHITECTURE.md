@@ -297,7 +297,7 @@ Print quality: pages are rasterized at 200 DPI (300 for ID cards) and scaled by 
 
 ## 10. Phone-direct mode
 
-For printers reachable from the phone (Wi-Fi Direct, AirPrint, Mopria), the owner app runs the same prepare pipeline and calls the system print dialog on the phone. No relay session is needed, and the shop PC is never involved. It is the strongest mode when available, and the UI recommends it when the owner says the shop's printer has Wi-Fi.
+The owner chooses **Print from my phone** from Prepare. The same preparation pipeline makes watermarked rasters, then opens the phone's native print dialog. The app creates no relay session, uploads no document, and removes the temporary print layer when the dialog closes. Select a physical printer directly reachable through the phone's print service. The owner controls any Save to PDF destination on the phone. The print service and printer can retain queued data.
 
 ## 11. Deployment targets
 

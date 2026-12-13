@@ -13,7 +13,7 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 | Relay core (`packages/server-core`) | Done | 31 tests with real crypto and a manual clock: tokens, single approval, two shops, heartbeats, timeouts, kill, caps |
 | Node server (`adapters/node`) | Done | Real HTTP and WebSocket tests, path traversal, headers and CSP, limits, startup purge |
 | Shop viewer (`apps/viewer`) | Done | Chromium covers handshake, decrypt, black placeholder, blank ordinary print, button print, wipe, and no browser residue. Bundle guard covers ES2018, storage, inline code, and remote URLs. |
-| Owner app (`apps/owner`) | Done for v0.1 scope | Real Chromium: PDF and PNG import, layouts, approval with matching code, live view, destroy, receipt. Session logic tested against the real relay |
+| Owner app (`apps/owner`) | Done for v0.1 scope | Chromium covers PDF and PNG import, layout, live approval, receipt, and direct print with relay requests blocked in a mobile viewport. |
 | End to end | Chromium | Full flow, two browsers, deny, owner kill, connection loss, ID card sheets, malformed links, insecure origins, and 72 print combinations |
 
 ## Implemented features (v0.1)
@@ -29,7 +29,6 @@ PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts
 | Page reordering | PRP-07 |
 | Verification QR and revocation | VER-01 to VER-03 |
 | Web Push for approval requests | APR-05 |
-| Phone-direct print mode | PRT-05 |
 | Android share target (the file picker works) | ING-01 |
 | Cloudflare and AWS adapters | HOST-02, HOST-03 |
 | Turnstile or proof-of-work on session creation (the hook `verifyChallenge` exists) | SEC-07 |
@@ -39,7 +38,7 @@ PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts
 
 - Real printers, real shop PCs and the browser print dialog. The print tests generate PDFs through Chromium CDP with print media and a paper-sized viewport. PyMuPDF checks the sheet count, dimensions, raster and absence of browser header/footer text. Install it with `python -m pip install pymupdf` before running `pnpm e2e`.
 - Chrome 109 on Windows 7. The viewer bundle is verified to be valid ES2018 and uses no newer APIs, but it has not been run on that browser.
-- Firefox, Safari, iOS, and real phones. The print matrix ran in Chromium on Windows.
+- Firefox, Safari, iOS, and real phones. The print matrix ran in Chromium on Windows. Phone-direct output was checked in Chromium with a mobile viewport, with Android and iOS printer discovery and physical output still unverified.
 - Password-protected PDFs (the prompt exists, the path has no automated test).
 - The Docker image and compose file (no Docker was available when they were written).
 - GitHub Actions on GitHub's runners. Run the browser suite locally with `pnpm e2e`.

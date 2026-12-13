@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { Button, Field, HoldButton, LifeBar, Segmented, Toggle, useNow } from './components.js';
 import { translate, type Key } from './i18n.js';
+import { PhonePrint } from './PhonePrint.js';
 import {
   buildSheets,
   defaultOptions,
@@ -54,6 +55,7 @@ type View =
   | { v: 'import'; file: File; password?: string; wrong?: boolean; ask?: boolean }
   | { v: 'importError'; code: RenderErrorCode }
   | { v: 'prepare'; job: Job }
+  | { v: 'phonePrint'; job: Job }
   | { v: 'rules'; job: Job }
   | { v: 'session'; job: Job; rules: Rules }
   | { v: 'history' }
@@ -291,6 +293,7 @@ function Prepare(props: {
   settings: Settings;
   onChange: (o: PrepareOptions) => void;
   onNext: () => void;
+  onPhonePrint: () => void;
   onBack: () => void;
 }) {
   const { tr } = useApp();
@@ -492,9 +495,18 @@ function Prepare(props: {
         </Field>
       ) : null}
       {selMsg !== null ? <p className="warn">{selMsg}</p> : null}
-      <div className="sticky">
+      <div className="sticky print-choices">
         <Button
           kind="primary"
+          full
+          disabled={sel !== 'OK' || o.purpose.trim() === ''}
+          onClick={props.onPhonePrint}
+          testId="prepare-phone-print"
+        >
+          {tr('phone.title')}
+        </Button>
+        <Button
+          kind="secondary"
           full
           disabled={sel !== 'OK' || o.purpose.trim() === ''}
           onClick={props.onNext}
@@ -566,6 +578,7 @@ function RulesScreen(props: {
         offText={tr('rules.off')}
         testId="destroy-after"
       />
+      <p className="muted small">{tr('rules.capture')}</p>
       <div className="sticky">
         <Button kind="primary" full onClick={props.onNext} testId="rules-lock">
           {tr('rules.lock')}
@@ -1092,11 +1105,31 @@ export function App() {
           settings={settings}
           onChange={(options) => setView({ v: 'prepare', job: { ...view.job, options } })}
           onNext={() => setView({ v: 'rules', job: view.job })}
+          onPhonePrint={() => setView({ v: 'phonePrint', job: view.job })}
           onBack={() => {
             closeJob(view.job);
             setView({ v: 'home' });
           }}
         />
+      );
+      break;
+    case 'phonePrint':
+      body = (
+        <Shell
+          title={ctx.tr('phone.title')}
+          onBack={() => setView({ v: 'prepare', job: view.job })}
+        >
+          <PhonePrint
+            source={view.job.source}
+            options={view.job.options}
+            jobRef={view.job.ref}
+            tr={ctx.tr}
+            onDone={() => {
+              closeJob(view.job);
+              setView({ v: 'home' });
+            }}
+          />
+        </Shell>
       );
       break;
     case 'rules':
