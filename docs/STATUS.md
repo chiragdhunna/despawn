@@ -26,7 +26,7 @@ PDF, PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, classic multi-page TIFF, and UTF-8 te
 | Item | Requirement |
 |---|---|
 | Automatic ID-number masking | PRP-09 |
-| Office, archives, video and other specialist formats | ING-07 to ING-09 |
+| Full-fidelity Office, other Office formats, archives, video and other specialist formats | ING-07 to ING-09 |
 | Web Push for approval requests | APR-05 |
 | Android share target (the file picker works) | ING-01 |
 | Community AWS adapter | HOST-03 |
@@ -34,6 +34,8 @@ PDF, PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, classic multi-page TIFF, and UTF-8 te
 | Reproducible builds, independent security review | SEC-05, SEC-09 |
 
 The optional public verification QR and revocation service are outside the current plan. Shop links and their sharing QR codes still use short-lived live approval.
+
+Standard DOCX and XLSX can be printed with approximate text and table layouts. Use the original app's Print to PDF for exact formatting, drawings, and charts.
 
 ## Not verified
 

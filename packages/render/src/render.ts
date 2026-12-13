@@ -2,6 +2,7 @@ import { sniffLoose, type FileType } from './sniff.js';
 import { readText, TEXT_COLUMNS, TEXT_LINES_PER_PAGE, type TextLayout } from './text-layout.js';
 import { TiffError } from './tiff-plan.js';
 import { openTiff } from './tiff-source.js';
+import type { OfficePrint } from './office-layout.js';
 
 export type RenderErrorCode =
   | 'UNSUPPORTED'
@@ -9,6 +10,7 @@ export type RenderErrorCode =
   | 'PASSWORD_INCORRECT'
   | 'TOO_LARGE'
   | 'TEXT_TOO_LARGE'
+  | 'OFFICE_TOO_LARGE'
   | 'TOO_MANY_PAGES'
   | 'CORRUPT';
 
@@ -41,7 +43,8 @@ export const MAX_SOURCE_PAGES = 50;
 const MAX_SIDE = 6000;
 const MAX_AREA = 24_000_000;
 const MAX_TEXT_BYTES = 1024 * 1024;
-const TEXT_TIMEOUT_MS = 60_000;
+const MAX_OFFICE_BYTES = 16 * 1024 * 1024;
+const DOCUMENT_TIMEOUT_MS = 60_000;
 
 function canvasOf(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -108,28 +111,51 @@ async function openText(file: Blob, dpi: number): Promise<Source> {
   if (file.size > MAX_TEXT_BYTES) throw new RenderError('TEXT_TOO_LARGE');
   const bytes = await file.arrayBuffer();
   const worker = new Worker(new URL('./text.worker.ts', import.meta.url), { type: 'module' });
-  const result = await new Promise<TextLayout>((resolve, reject) => {
+  const result = await documentWorker<TextLayout>(worker, bytes);
+  if (result.type !== 'pages') {
+    throw new RenderError(result.type === 'too-many-pages' ? 'TOO_MANY_PAGES' : 'UNSUPPORTED');
+  }
+  return textSource('text', result.pages, dpi);
+}
+
+async function openOffice(file: Blob, dpi: number): Promise<Source> {
+  if (file.size > MAX_OFFICE_BYTES) throw new RenderError('OFFICE_TOO_LARGE');
+  const bytes = await file.arrayBuffer();
+  const worker = new Worker(new URL('./office.worker.ts', import.meta.url), { type: 'module' });
+  const result = await documentWorker<OfficePrint | { type: 'error'; code: RenderErrorCode }>(
+    worker,
+    bytes,
+  );
+  if (result.type === 'error') throw new RenderError(result.code);
+  return textSource(result.type, result.pages, dpi);
+}
+
+function documentWorker<T>(worker: Worker, bytes: ArrayBuffer): Promise<T> {
+  return new Promise((resolve, reject) => {
     const fail = (): void => {
       clearTimeout(timer);
       worker.terminate();
       reject(new RenderError('CORRUPT'));
     };
-    const timer = setTimeout(fail, TEXT_TIMEOUT_MS);
+    const timer = setTimeout(fail, DOCUMENT_TIMEOUT_MS);
     worker.onerror = fail;
     worker.onmessageerror = fail;
-    worker.onmessage = (event: MessageEvent<TextLayout>) => {
+    worker.onmessage = (event: MessageEvent<T>) => {
       clearTimeout(timer);
       worker.terminate();
       resolve(event.data);
     };
-    worker.postMessage({ bytes, maxPages: MAX_SOURCE_PAGES }, [bytes]);
+    try {
+      worker.postMessage({ bytes, maxPages: MAX_SOURCE_PAGES }, [bytes]);
+    } catch {
+      fail();
+    }
   });
-  if (result.type !== 'pages') {
-    throw new RenderError(result.type === 'too-many-pages' ? 'TOO_MANY_PAGES' : 'UNSUPPORTED');
-  }
-  const pages = result.pages;
+}
+
+function textSource(type: 'text' | 'docx' | 'xlsx', pages: string[][], dpi: number): Source {
   return {
-    type: 'text',
+    type,
     pageCount: pages.length,
     renderPage: async (index, override) => {
       const lines = pages[index];
@@ -226,6 +252,9 @@ export async function openSource(
   }
   if (type === 'pdf') {
     return openPdf(file, opts.dpi ?? 200, opts.password);
+  }
+  if (type === 'zip') {
+    return openOffice(file, opts.dpi ?? 200);
   }
   if (type === 'tiff') {
     try {

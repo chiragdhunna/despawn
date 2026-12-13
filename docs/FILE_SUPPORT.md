@@ -77,6 +77,8 @@ The owner app also prints UTF-8 text using fixed-width pages. It aligns consiste
 
 Classic multi-page TIFF files open in a dedicated worker. The decoder handles strip-based uncompressed, CCITT Group 3 and 4, LZW, and PackBits images with up to 12 megapixels per page. Tiled, high-bit-depth, JPEG-compressed, and Deflate-compressed TIFF variants use the system Print to PDF fallback. Individual TIFF pages decode as needed for preview or printing.
 
+DOCX and XLSX have an approximation mode. It reads Word body paragraphs and Excel cached cell values on-device, and reformats them into printable text or tables. The Word renderer drops tracked deletions and the Excel renderer excludes hidden sheets, rows, and columns. It uses no macros, external content, active formulas, print areas, drawings, or original formatting. Review each preview sheet. Choose the system Print to PDF fallback when you need the original Office layout or when a workbook uses visual styling to hide sensitive values. Office input is capped at 16 MiB with at most 4 MiB of extracted XML.
+
 ### Documents
 
 | Format | Renderer (candidate) | Level | Phase | Notes |

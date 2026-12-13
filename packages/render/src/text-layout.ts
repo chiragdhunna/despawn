@@ -23,7 +23,8 @@ export function readText(bytes: Uint8Array, partial = false): string | null {
   return decoded;
 }
 
-function wrap(text: string, width: number): string[] {
+/** Wraps literal text at fixed-width print columns. */
+export function wrapText(text: string, width = TEXT_COLUMNS): string[] {
   const characters = Array.from(text.replaceAll('\t', '    '));
   const lines: string[] = [];
   for (let start = 0; start < characters.length; start += width) {
@@ -81,16 +82,12 @@ function table(text: string, delimiter: string): string[][] | null {
   return rows.length >= 2 && row.length >= 2 ? rows : null;
 }
 
-function* lines(text: string): Iterable<string> {
-  const rows = table(text, '\t') ?? table(text, ',');
-  if (rows === null) {
-    for (const line of text.split('\n')) yield* wrap(line, TEXT_COLUMNS);
-    return;
-  }
+/** Renders cells in aligned, wrapped columns. */
+export function* tableLines(rows: readonly (readonly string[])[]): Iterable<string> {
   const count = rows[0]?.length ?? 1;
   const width = Math.floor((TEXT_COLUMNS - (count - 1) * 3) / count);
   for (const row of rows) {
-    const cells = row.map((cell) => cell.split('\n').flatMap((part) => wrap(part, width)));
+    const cells = row.map((cell) => cell.split('\n').flatMap((part) => wrapText(part, width)));
     const height = Math.max(...cells.map((cell) => cell.length));
     for (let y = 0; y < height; y++) {
       yield cells
@@ -101,14 +98,17 @@ function* lines(text: string): Iterable<string> {
   }
 }
 
-/** Paginates literal text or a delimited table into bounded monochrome print lines. */
-export function prepareText(bytes: Uint8Array, maxPages: number): TextLayout {
-  const decoded = readText(bytes);
-  if (decoded === null || decoded.trim() === '') return { type: 'unsupported' };
-  const text = decoded.replace(/\r\n?/g, '\n').trimEnd();
+function* lines(text: string): Iterable<string> {
+  const rows = table(text, '\t') ?? table(text, ',');
+  if (rows !== null) yield* tableLines(rows);
+  else for (const line of text.split('\n')) yield* wrapText(line);
+}
+
+/** Groups prewrapped rows into at most the requested number of printable pages. */
+export function paginateLines(rows: Iterable<string>, maxPages: number): TextLayout {
   const pages: string[][] = [];
   let page: string[] = [];
-  for (const line of lines(text)) {
+  for (const line of rows) {
     if (pages.length === maxPages) return { type: 'too-many-pages' };
     page.push(line);
     if (page.length === TEXT_LINES_PER_PAGE) {
@@ -118,4 +118,11 @@ export function prepareText(bytes: Uint8Array, maxPages: number): TextLayout {
   }
   if (page.length > 0) pages.push(page);
   return { type: 'pages', pages };
+}
+
+/** Paginates literal text or a delimited table into bounded monochrome print lines. */
+export function prepareText(bytes: Uint8Array, maxPages: number): TextLayout {
+  const decoded = readText(bytes);
+  if (decoded === null || decoded.trim() === '') return { type: 'unsupported' };
+  return paginateLines(lines(decoded.replace(/\r\n?/g, '\n').trimEnd()), maxPages);
 }

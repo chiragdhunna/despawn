@@ -280,6 +280,7 @@ function ImportError({ code, onBack }: { code: RenderErrorCode; onBack: () => vo
     UNSUPPORTED: 'import.unsupported',
     TOO_LARGE: 'import.tooLarge',
     TEXT_TOO_LARGE: 'import.textTooLarge',
+    OFFICE_TOO_LARGE: 'import.officeTooLarge',
     TOO_MANY_PAGES: 'import.tooManyPages',
     CORRUPT: 'import.corrupt',
     PASSWORD_REQUIRED: 'import.corrupt',
@@ -377,6 +378,11 @@ function Prepare(props: {
         <canvas ref={canvas} data-testid="preview" aria-label={tr('prepare.preview')} />
       </div>
       <p className="muted small">{tr('prepare.preview')}</p>
+      {props.job.source.type === 'docx' || props.job.source.type === 'xlsx' ? (
+        <p className="muted small" data-testid="office-approximation">
+          {tr('prepare.officeApproximation')}
+        </p>
+      ) : null}
       {sheetCount > 1 ? (
         <div className="row">
           <Button disabled={previewIndex === 0} onClick={() => setSheetIndex(previewIndex - 1)}>

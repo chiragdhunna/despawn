@@ -16,7 +16,9 @@
   "license": "Apache-2.0",
   "sideEffects": false,
   "dependencies": {
+    "fflate": "0.8.4",
     "pdfjs-dist": "^6.5.438",
+    "saxes": "6.0.0",
     "utif": "3.1.0"
   },
   "devDependencies": {

@@ -11,6 +11,9 @@ export type FileType =
   | 'heif'
   | 'tiff'
   | 'text'
+  | 'zip'
+  | 'docx'
+  | 'xlsx'
   | 'unknown';
 
 function starts(b: Uint8Array, sig: readonly number[], at = 0): boolean {
@@ -47,6 +50,7 @@ export function sniff(head: Uint8Array): FileType {
     return 'webp';
   if (starts(head, [0x42, 0x4d])) return 'bmp';
   if (starts(head, [0x49, 0x49, 42, 0]) || starts(head, [0x4d, 0x4d, 0, 42])) return 'tiff';
+  if (starts(head, [0x50, 0x4b, 0x03, 0x04])) return 'zip';
   const still = stillImageBrand(head);
   if (still !== null) return still;
   const text = new TextDecoder('utf-8').decode(head.subarray(0, 512)).trimStart().toLowerCase();
