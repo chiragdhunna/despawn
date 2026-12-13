@@ -12,9 +12,9 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 | Print bundle (`packages/bundle`) | Done | Round trips, every single-bit flip rejected, truncation, reordering, trailing data |
 | Relay core (`packages/server-core`) | Done | 31 tests with real crypto and a manual clock: tokens, single approval, two shops, heartbeats, timeouts, kill, caps |
 | Node server (`adapters/node`) | Done | Real HTTP and WebSocket tests, path traversal, headers and CSP, limits, startup purge |
-| Shop viewer (`apps/viewer`) | Done | Real Chromium: handshake, decrypt, A4 print layout, wipe, no browser residue, no CSP violations. Bundle guard: ES2018, 11 KB gzip, no storage, no inline code |
+| Shop viewer (`apps/viewer`) | Done | Chromium covers handshake, decrypt, black placeholder, blank ordinary print, button print, wipe, and no browser residue. Bundle guard covers ES2018, storage, inline code, and remote URLs. |
 | Owner app (`apps/owner`) | Done for v0.1 scope | Real Chromium: PDF and PNG import, layouts, approval with matching code, live view, destroy, receipt. Session logic tested against the real relay |
-| End to end | 7 scenarios pass | Full flow, two browsers, deny, owner kill, connection loss, ID card sheet at 300 dpi, malformed links |
+| End to end | Chromium | Full flow, two browsers, deny, owner kill, connection loss, ID card sheets, malformed links, insecure origins, and 72 print combinations |
 
 ## Implemented features (v0.1)
 
@@ -37,14 +37,14 @@ PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts
 
 ## Not verified
 
-- Real printers, real shop PCs and the browser print dialog. Layout was checked with Chromium's print-to-PDF only, and `window.print` was replaced in tests.
+- Real printers, real shop PCs and the browser print dialog. The print tests generate PDFs through Chromium CDP with print media and a paper-sized viewport. PyMuPDF checks the sheet count, dimensions, raster and absence of browser header/footer text. Install it with `python -m pip install pymupdf` before running `pnpm e2e`.
 - Chrome 109 on Windows 7. The viewer bundle is verified to be valid ES2018 and uses no newer APIs, but it has not been run on that browser.
-- Firefox, Safari, iOS, and real phones. Tests ran in Chromium on Linux.
+- Firefox, Safari, iOS, and real phones. The print matrix ran in Chromium on Windows.
 - Password-protected PDFs (the prompt exists, the path has no automated test).
 - The Docker image and compose file (no Docker was available when they were written).
-- GitHub Actions on GitHub's runners. The CI workflow is unchanged apart from the viewer check, and the `e2e` workflow is manual.
+- GitHub Actions on GitHub's runners. Run the browser suite locally with `pnpm e2e`.
 - Hindi strings, which were written without native review.
 
 ## Known limits (by design)
 
-No software can stop a screenshot, a saved PDF from the print dialog or a photo of the paper. Despawn limits the damage with a baked watermark, a short exposure window and an owner who is present. The page-wipe confirmation shown on the receipt is reported by the shop page itself. JavaScript cannot guarantee memory scrubbing. A malicious operator of a hosted instance could serve altered viewer code, so self-hosting is the high-assurance option.
+The shop page leaves document pixels off its normal screen. The browser's native print preview still contains the watermarked pages and may let the operator save them as PDF or capture them. A camera can capture the preview or the printed copy. Ending the link affects future access through Despawn. The shop page reports its own wipe. JavaScript cannot guarantee memory scrubbing, and a malicious hosting operator could serve altered viewer code.

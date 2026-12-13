@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Your document gets one life.</b><br>Print at any shop, keep nothing behind.</p>
+<p align="center"><b>Print a document with live approval.</b><br>Share a temporary link instead of sending the original file.</p>
 
 <p align="center">
   <i>Status: v0.1 candidate. The whole flow works end to end in a real browser. See <a href="docs/STATUS.md">docs/STATUS.md</a> for exactly what is done and what is not.</i>
@@ -21,22 +21,22 @@ You need to print your PAN card, Aadhaar, passport or a bank statement at a phot
 
 **Never hand the shop a file. Hand it a link that is dead unless you approve it live from your phone.**
 
-1. On your phone, Despawn flattens the document into page images, bakes in a purpose watermark, and encrypts everything with a key that never leaves your phone.
+1. On your phone, Despawn flattens the document into page images, adds a purpose watermark, and encrypts the pages.
 2. You give the shop a link (WhatsApp is fine, the link carries no file and no file key).
 3. The shop opens the link in any browser. Nothing to install, no account.
 4. Your phone shows who is asking and a 4-digit code. You compare it with the shop screen and approve.
-5. Your phone sends the key straight to that browser tab. The page decrypts in memory only and shows a **Print** button.
-6. After printing, or when you tap **Destroy**, or when the timer ends, or if your phone goes offline, the page wipes itself and the server deletes the ciphertext.
+5. Your phone sends the key, wrapped for the approved tab. The shop page shows a black placeholder. Its **Print** button opens the browser's regular printer dialog, with the options provided by the printer. Ctrl+P or the browser's Print menu outside that attempt prints a blank page.
+6. With the default rules, the shop page clears the document when the operator confirms the print. You can tap **Destroy now** at any time. The session also ends on timeout or connection loss.
 
-## What Despawn guarantees
+## What Despawn controls
 
-- The shop never receives a file. There is no download button, nothing is written to disk by the page, and the link is useless without your live approval.
-- You hold the only key and a kill switch for the whole session.
-- Anything that does leak (a screenshot, "Save as PDF" from the print dialog) is a watermarked image stamped with your purpose, the date and a session ID, and can be marked revoked.
+- Despawn sends a link that requires your live approval and can release the document to one tab.
+- The viewer processes the watermarked page images in memory. It offers no download button or browser storage for the document.
+- A session ending invalidates the link and clears the viewer. Its receipt reports whether the viewer confirmed the wipe.
 
 ## What it cannot guarantee
 
-No software can stop a camera pointed at a screen or a page, because printing needs the pixels. Despawn removes every digital trace a shop would normally keep, shrinks the exposure window to about a minute, and makes whatever escapes low-value. It does not claim more than that. See the threat model in [ARCHITECTURE.md](docs/ARCHITECTURE.md#2-threat-model).
+The native print preview contains readable, watermarked pages. The browser or operating system can save a PDF from that dialog or capture the preview. Someone can photograph the preview or the printed sheet. Ending the session has no effect on copies made during it or on jobs retained by the printer. [Threat model](docs/ARCHITECTURE.md#2-threat-model)
 
 ## Try it
 

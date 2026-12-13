@@ -1,4 +1,5 @@
 @import '../../../design/tokens.css';
+@import '@despawn/compose/print.css';
 
 * {
   box-sizing: border-box;
@@ -115,21 +116,11 @@ body {
 .seg.on.low {
   background: var(--danger);
 }
-.pages {
-  display: grid;
-  gap: var(--s-6);
-  margin-bottom: var(--s-6);
-}
-.pageview {
-  margin: 0;
-}
-.pageimg {
-  display: block;
-  max-width: 100%;
-  height: auto;
+.private-preview {
+  width: 96px;
+  height: 128px;
+  background: #000;
   border: var(--border-w) solid var(--border-control);
-  user-select: none;
-  -webkit-user-drag: none;
 }
 .steps {
   font-size: var(--fs-lg);
@@ -202,98 +193,5 @@ body {
   }
   .col {
     padding: var(--s-6) var(--s-4);
-  }
-}
-
-/* Print: only the page images, one per sheet, sized to the paper. */
-.print-root {
-  display: none;
-}
-@page paper-a4 {
-  size: A4 portrait;
-  margin: 0;
-}
-@page paper-a4-l {
-  size: A4 landscape;
-  margin: 0;
-}
-@page paper-a5 {
-  size: A5 portrait;
-  margin: 0;
-}
-@page paper-a5-l {
-  size: A5 landscape;
-  margin: 0;
-}
-@page paper-letter {
-  size: letter portrait;
-  margin: 0;
-}
-@page paper-letter-l {
-  size: letter landscape;
-  margin: 0;
-}
-@media print {
-  html,
-  body {
-    background: #fff !important;
-  }
-  body > *:not(#print-root) {
-    display: none !important;
-  }
-  #print-root {
-    display: block;
-  }
-  .print-page {
-    display: block;
-    object-fit: contain;
-    break-after: page;
-    page-break-after: always;
-  }
-  .print-page:last-child {
-    break-after: auto;
-    page-break-after: auto;
-  }
-  .paper-a4 {
-    page: paper-a4;
-  }
-  .paper-a4 .print-page {
-    width: 210mm;
-    height: 297mm;
-  }
-  .paper-a4-l {
-    page: paper-a4-l;
-  }
-  .paper-a4-l .print-page {
-    width: 297mm;
-    height: 210mm;
-  }
-  .paper-a5 {
-    page: paper-a5;
-  }
-  .paper-a5 .print-page {
-    width: 148mm;
-    height: 210mm;
-  }
-  .paper-a5-l {
-    page: paper-a5-l;
-  }
-  .paper-a5-l .print-page {
-    width: 210mm;
-    height: 148mm;
-  }
-  .paper-letter {
-    page: paper-letter;
-  }
-  .paper-letter .print-page {
-    width: 215.9mm;
-    height: 279.4mm;
-  }
-  .paper-letter-l {
-    page: paper-letter-l;
-  }
-  .paper-letter-l .print-page {
-    width: 279.4mm;
-    height: 215.9mm;
   }
 }

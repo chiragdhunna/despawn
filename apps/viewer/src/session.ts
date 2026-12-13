@@ -23,7 +23,7 @@ import {
 import type { StringKey } from './i18n.js';
 import { parseLink, type ParsedLink } from './link.js';
 import { describeBrowser } from './ua.js';
-import type { PageView, Ui } from './ui.js';
+import type { Ui } from './ui.js';
 
 type Phase =
   'connecting' | 'waiting' | 'preparing' | 'ready' | 'printing' | 'confirm' | 'finishing' | 'dead';
@@ -54,7 +54,6 @@ export class ViewerSession {
   private hbSeq = 0;
   private timers: number[] = [];
   private printTimer: number | null = null;
-  private printEvents = 0;
 
   constructor(
     private readonly ui: Ui,
@@ -256,12 +255,17 @@ export class ViewerSession {
         }
         return;
       case 'denied':
-        this.finishDead('reason.DENIED');
+        if (this.isPostRelease()) this.wipe('ERROR', 'reason.DENIED');
+        else this.finishDead('reason.DENIED');
         return;
       case 'kill':
         this.wipe('KILLED', reasonKey(m.reason));
         return;
       case 'error':
+        if (this.isPostRelease()) {
+          this.wipe('ERROR', 'reason.ERROR');
+          return;
+        }
         if (m.code === 'TOO_MANY_REQUESTS') {
           this.stopTimers();
           this.phase = 'dead';
@@ -339,7 +343,6 @@ export class ViewerSession {
         bundle.pages.forEach((p) => p.fill(0));
         return;
       }
-      const pages: PageView[] = [];
       bundle.pages.forEach((bytesOfPage, i) => {
         const info = bundle.manifest.pages[i];
         if (info === undefined) {
@@ -350,7 +353,6 @@ export class ViewerSession {
         copy.fill(0);
         bytesOfPage.fill(0); // the Blob holds its own copy
         this.pageUrls.push(url);
-        pages.push({ url, width: info.width, height: info.height });
       });
       this.manifest = bundle.manifest;
       this.limits = {
@@ -359,14 +361,18 @@ export class ViewerSession {
         destroyAfterPrint: m.limits.destroyAfterPrint,
       };
       this.remainingMs = m.limits.liveTtlMs;
+      await this.ui.buildPrint(
+        this.pageUrls,
+        bundle.manifest.paper,
+        bundle.manifest.orientation === 'landscape',
+      );
+      if (this.phase !== 'preparing') return;
       this.phase = 'ready';
-      this.showReady(pages);
-      this.ui.buildPrint(pages, bundle.manifest.paper, bundle.manifest.orientation === 'landscape');
-      window.addEventListener('beforeprint', this.onBeforePrint);
       window.addEventListener('afterprint', this.onAfterPrint);
       // The browser prints the address of this page in its header, so do not leave the session in it.
       this.hideSessionFromUrl();
-      this.send({ v: 1, t: 'rendered', pageCount: pages.length });
+      this.showReady();
+      this.send({ v: 1, t: 'rendered', pageCount: this.pageUrls.length });
     } catch {
       this.wipe('ERROR', 'reason.ERROR');
     } finally {
@@ -382,66 +388,41 @@ export class ViewerSession {
     }
   }
 
-  private pageViews(): PageView[] {
-    const man = this.manifest;
-    return this.pageUrls.map((url, i) => ({
-      url,
-      width: man?.pages[i]?.width ?? 1,
-      height: man?.pages[i]?.height ?? 1,
-    }));
-  }
-
-  private showReady(pages: PageView[]): void {
+  private showReady(): void {
     this.ui.ready({
-      pages,
+      paper: this.manifest?.paper ?? 'A4',
       remainingMs: this.remainingMs,
       canPrint: this.printsConfirmed < this.limits.printLimit,
+      destroyAfterPrint: this.limits.destroyAfterPrint,
       onPrint: () => this.print(),
     });
     this.ui.updateLive(this.remainingMs, this.ownerAlive, this.limits.liveTtlMs);
   }
 
-  /**
-   * The printable pages are built as soon as the document is ready, so printing works however it
-   * is started: the Print button, Ctrl+P or the browser menu. State changes ride on the browser's
-   * beforeprint and afterprint events for the same reason.
-   */
-  private readonly onBeforePrint = (): void => {
-    if (this.phase !== 'ready' && this.phase !== 'confirm') {
+  /** Opens the native dialog with the print layer active for this attempt. */
+  private print(): void {
+    if (
+      this.manifest === null ||
+      this.printsConfirmed >= this.limits.printLimit ||
+      (this.phase !== 'ready' && this.phase !== 'confirm')
+    ) {
       return;
     }
-    this.printEvents++;
     this.phase = 'printing';
     if (!this.printStartedSent) {
       this.printStartedSent = true;
       this.send({ v: 1, t: 'printStarted' });
     }
-    if (this.printTimer !== null) {
-      window.clearTimeout(this.printTimer);
-    }
+    this.ui.setPrintActive(true);
     this.printTimer = window.setTimeout(() => this.toConfirm(), PRINT_FALLBACK_MS);
-  };
-
-  private readonly onAfterPrint = (): void => {
-    this.toConfirm();
-  };
-
-  private print(): void {
-    if (this.manifest === null || (this.phase !== 'ready' && this.phase !== 'confirm')) {
-      return;
-    }
-    const before = this.printEvents;
     try {
       window.print();
     } catch {
-      // blocked by the browser; the help text explains pop-ups
-    }
-    if (this.printEvents === before && (this.phase === 'ready' || this.phase === 'confirm')) {
-      // A browser that does not fire the print events: carry on as if it had.
-      this.onBeforePrint();
-      this.onAfterPrint();
+      this.toConfirm();
     }
   }
+
+  private readonly onAfterPrint = (): void => this.toConfirm();
 
   private toConfirm(): void {
     if (this.phase !== 'printing') {
@@ -451,6 +432,7 @@ export class ViewerSession {
       window.clearTimeout(this.printTimer);
       this.printTimer = null;
     }
+    this.ui.setPrintActive(false);
     this.phase = 'confirm';
     this.ui.confirm(
       () => this.printedConfirmed(),
@@ -465,13 +447,22 @@ export class ViewerSession {
     this.send({ v: 1, t: 'printed' });
     this.printsConfirmed++;
     this.printStartedSent = false;
+    if (this.printsConfirmed >= this.limits.printLimit) {
+      this.ui.clearPrint();
+      this.revokePageUrls();
+    }
     if (this.limits.destroyAfterPrint && this.printsConfirmed >= this.limits.printLimit) {
       this.phase = 'finishing';
       this.ui.finishing();
     } else {
       this.phase = 'ready';
-      this.showReady(this.pageViews());
+      this.showReady();
     }
+  }
+
+  private revokePageUrls(): void {
+    for (const url of this.pageUrls) URL.revokeObjectURL(url);
+    this.pageUrls = [];
   }
 
   /**
@@ -484,13 +475,9 @@ export class ViewerSession {
     }
     this.phase = 'dead';
     this.stopTimers();
-    window.removeEventListener('beforeprint', this.onBeforePrint);
     window.removeEventListener('afterprint', this.onAfterPrint);
     this.ui.purge();
-    for (const url of this.pageUrls) {
-      URL.revokeObjectURL(url);
-    }
-    this.pageUrls = [];
+    this.revokePageUrls();
     this.manifest = null;
     this.kp = null;
     this.chanKey = null;

@@ -11,7 +11,7 @@ Version 0.1 (draft). Read REQUIREMENTS.md first. Requirement IDs (SEC-03, VWR-06
 | P3 | **The shop browser is a dumb, untrusted display.** | It runs a tiny viewer, holds data in memory for about a minute, and is treated as hostile. |
 | P4 | **The server is untrusted for confidentiality.** | It relays ciphertext and messages, and cannot read either. |
 | P5 | **Fail closed.** | Any lost connection, timeout or error ends in a wipe, never a leftover. |
-| P6 | **Make the leak worthless.** | Baked watermark, purpose binding and revocation cover what software cannot prevent. |
+| P6 | **Mark the printed copy.** | A baked watermark records the purpose, date, and reference code. |
 | P7 | **Portable and cheap.** | Core logic is platform-agnostic with thin adapters, so anyone can self-host. |
 
 ## 2. Threat model
@@ -40,8 +40,8 @@ flowchart LR
 
 | ID | Adversary | Can do | Mitigation | Residual risk |
 |---|---|---|---|---|
-| A1 | Curious shopkeeper, no tools | Use the browser UI, the print dialog, the file system | No download button, nothing written to disk, memory-only blobs, `no-store`, auto-wipe, no service worker | None for casual use |
-| A2 | Determined shopkeeper | Screenshot, "Save as PDF" from the print dialog, phone photo, DevTools on the page | Baked watermark with a reference code, purpose binding, revocable verification, short live window, owner present at the counter | **Accepted.** Pixels must exist to print. |
+| A1 | Curious shopkeeper, no tools | Use the browser UI, print dialog, and file system | Black placeholder on screen, blank ordinary browser prints, no download button, memory-only blobs, `no-store`, and auto-wipe | The print button opens a preview that can be saved or captured. |
+| A2 | Determined shopkeeper | Capture the print preview, save a PDF, photograph the screen or paper, or inspect the page with DevTools | Baked watermark with a reference code, purpose binding, short live window, owner present at the counter | The shop computer controls its browser, print destination, and capture tools. |
 | A3 | Link forwarder or replayer | Send the link elsewhere, reopen it tomorrow | Link is inert without live approval. SAS code must match the screen in front of the owner. Single-use release. | Owner approves a wrong code (UX mitigations: hold-to-confirm, request details) |
 | A4 | Network attacker on the shop Wi-Fi | Observe or tamper with traffic | TLS, plus end-to-end encryption, plus MAC-authenticated shop key bound to the link secret from the URL fragment | A TLS-intercepting proxy with an installed root CA can alter the viewer code. That is equivalent to A2 because the same party already sees the pixels. |
 | A5 | Honest-but-curious relay operator | Read stored blobs and metadata | E2E encryption, no content in logs, file names never leave the phone | Metadata: IP, user agent, timing, approximate size |
@@ -53,7 +53,7 @@ flowchart LR
 
 ### 2.3 What the design deliberately does not claim
 
-No software can prevent capture of pixels that are printed or displayed. The system claims: no digital file at the shop, no reusable link, owner kill switch, minimal exposure window, and worthless leftovers.
+Despawn controls live approval, link expiry, and the viewer's in-memory document. The shop's browser controls the native print preview and output destination. The owner kill switch ends access through the link. Copies already saved, photographed, or queued for printing are outside that control.
 
 ## 3. System overview
 
@@ -220,9 +220,8 @@ A static page served at `/s/<sessionId>`. Goals: tiny, boring, hostile-environme
 | Headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: 'self'; connect-src 'self' wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex` |
 | Storage | No localStorage, sessionStorage, IndexedDB, cookies or service worker |
 | URL hygiene | After reading `#linkSecret`, call `history.replaceState` to remove it from the address bar and history |
-| Rendering | Decrypted bytes become `Blob` URLs and `<img>` elements. The print container is built only when Print is pressed |
-| Print CSS | `@page { size: <paper>; margin: 0 }`, one image per page with `page-break-after`, UI hidden under `@media print` |
-| Cosmetic hardening | Disable context menu, drag, selection. These deter casual saving and do not stop a determined user |
+| Rendering | Decrypted bytes become in-memory `Blob` URLs and are preloaded in a hidden print container. The visible page has a black placeholder without document pixels. |
+| Print CSS | One unnamed zero-margin `@page` rule, with paper size applied through CSSOM during a print attempt. The page prints only when armed by its own Print button. |
 
 ### 7.1 Wipe procedure
 
@@ -289,10 +288,10 @@ Rules: only one pending request is approvable at a time; approving one denies th
 ## 9. Print path
 
 1. After `released`, the viewer fetches ciphertext, decrypts chunk by chunk, and builds `<img>` elements from the manifest's page sizes.
-2. The viewer shows the pages at screen size with the live countdown and the Print button.
-3. On Print, the viewer builds the print container, applies `@page` size, sends `printStarted`, and calls `window.print()`.
-4. `afterprint` (or the 30 s timer fallback) moves the viewer to a question for the shop operator: "Did the pages print?" Browsers also fire `afterprint` when the dialog was cancelled, so only **Yes, printed** sends `printed`. **Print again** reprints without a new `printStarted`.
-5. With "destroy after print" on (default), the grace timer runs and then the wipe procedure.
+2. The viewer preloads the print images and shows a black placeholder, countdown, and Print button. Ctrl+P and the browser's Print menu produce a blank sheet outside an active print attempt.
+3. The viewer's Print button arms the print layer, applies the page size, sends `printStarted`, and opens the native dialog.
+4. `afterprint` or the 30-second fallback disarms the print layer and asks whether the pages printed. Closing the dialog can also trigger `afterprint`. Only **Yes, printed** sends `printed`. **Print again** retries the same unconfirmed attempt.
+5. Confirmation of the final allowed print clears the images immediately. With "destroy after print" on (default), the relay ends the session after the grace period.
 
 Print quality: pages are rasterized at 200 DPI (300 for ID cards) and scaled by CSS to the exact paper size. ID-card layouts place the card at 85.6 × 54 mm so the copy is physically accurate.
 

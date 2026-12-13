@@ -1,4 +1,4 @@
-import type { Browser } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   holdApprove,
@@ -10,6 +10,14 @@ import {
   stubPrint,
   type RunningServer,
 } from './helpers.js';
+import { expectPrintPdf, printPdf } from './pdf.js';
+
+const papers = {
+  A4: [210, 297],
+  A5: [148, 210],
+  Letter: [215.9, 279.4],
+} as const;
+type Paper = keyof typeof papers;
 
 let browser: Browser;
 let srv: RunningServer;
@@ -22,18 +30,26 @@ afterAll(async () => {
   await srv?.close();
 });
 
-async function toReady(): Promise<{
+async function toReady(
+  pageCount = 1,
+  paper: Paper = 'A4',
+  landscape = false,
+): Promise<{
   o: Awaited<ReturnType<typeof newPages>>;
   s: Awaited<ReturnType<typeof newPages>>;
 }> {
   const o = await newPages(browser);
   const s = await newPages(browser);
-  await stubPrint(s.page);
-  const link = await ownerCreateLink(o.page, srv.url, {
-    name: 'doc.pdf',
-    mimeType: 'application/pdf',
-    buffer: makePdf(),
-  });
+  await stubPrint(s.page, true);
+  const link = await ownerCreateLink(
+    o.page,
+    srv.url,
+    { name: 'doc.pdf', mimeType: 'application/pdf', buffer: makePdf(pageCount) },
+    async (owner) => {
+      await owner.getByTestId(`paper-${paper}`).click();
+      if (landscape) await owner.getByTestId('landscape').click();
+    },
+  );
   await s.page.goto(link);
   await o.page.getByTestId('takeover').waitFor();
   await holdApprove(o.page);
@@ -41,18 +57,14 @@ async function toReady(): Promise<{
   return { o, s };
 }
 
-/** Reads the printed output the way the browser would, and checks the page image is on it. */
-async function printedPdf(s: { page: import('playwright-core').Page }): Promise<string> {
-  await s.page.emulateMedia({ media: 'print' });
-  const buf = await s.page.pdf({ preferCSSPageSize: true, printBackground: true });
-  await s.page.emulateMedia({ media: 'screen' });
-  if (process.env.DESPAWN_E2E_SAVE_PDF)
-    (await import('node:fs')).writeFileSync(process.env.DESPAWN_E2E_SAVE_PDF, buf);
-  return buf.toString('latin1');
+async function closePrintDialog(page: Page): Promise<void> {
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.waitForSelector('[data-screen=confirm]');
+  expect(await page.locator('#print-root[data-print-active]').count()).toBe(0);
 }
 
-describe('printing works however it is started', () => {
-  it('the printable page exists as soon as the document is ready (so Ctrl+P is not blank)', async () => {
+describe('shop print entry points', () => {
+  it('shows a black placeholder and prints one white sheet through ordinary browser printing', async () => {
     const { o, s } = await toReady();
     const state = await s.page.evaluate(() => {
       const root = document.getElementById('print-root');
@@ -62,6 +74,8 @@ describe('printing works however it is started', () => {
         screenDisplay: root ? getComputedStyle(root).display : null,
         loaded: imgs.filter((i) => i.complete && i.naturalWidth > 0).length,
         total: imgs.length,
+        otherImages: document.querySelectorAll('#app img:not(.logo), #app canvas').length,
+        previewColor: getComputedStyle(document.querySelector('.private-preview')!).backgroundColor,
         path: location.pathname,
         hash: location.hash,
       };
@@ -71,33 +85,42 @@ describe('printing works however it is started', () => {
       screenDisplay: 'none',
       loaded: 1,
       total: 1,
+      otherImages: 0,
+      previewColor: 'rgb(0, 0, 0)',
       path: '/',
       hash: '',
     });
 
-    // nobody pressed our Print button: this is what Ctrl+P would print
-    const pdf = await printedPdf(s);
-    expect((pdf.match(/\/Subtype\s*\/Image/g) ?? []).length).toBe(1);
-    const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf);
-    expect(Number(box?.[1])).toBeCloseTo(595.28, 0);
-    expect(Number(box?.[2])).toBeCloseTo(841.89, 0);
+    expectPrintPdf(await printPdf(s.page, papers.A4, false, true), 1, papers.A4, 'Ctrl+P', true);
+    await s.page.waitForSelector('[data-screen=ready]');
     await o.page.getByTestId('destroy-now').click();
     await s.page.waitForSelector('[data-screen=destroyed]');
     expect(await s.page.evaluate(() => document.getElementById('print-root'))).toBeNull();
+    expect(
+      await s.page.evaluate(() =>
+        Array.from(document.styleSheets)
+          .flatMap((sheet) => Array.from(sheet.cssRules))
+          .filter((rule) => rule.type === CSSRule.PAGE_RULE)
+          .map((rule) => (rule as CSSPageRule).style.getPropertyValue('size')),
+      ),
+    ).toEqual(['']);
     await Promise.all([o.ctx.close(), s.ctx.close()]);
   });
 
-  it('Ctrl+P (browser events without our button) moves to the "did it print" question', async () => {
+  it('ordinary print events leave the counter untouched and a confirmed button print clears the layer', async () => {
     const { o, s } = await toReady();
     await s.page.evaluate(() => {
       window.dispatchEvent(new Event('beforeprint'));
-      setTimeout(() => window.dispatchEvent(new Event('afterprint')), 30);
+      window.dispatchEvent(new Event('afterprint'));
     });
-    await s.page.waitForSelector('[data-screen=confirm]', { timeout: 10_000 });
+    await s.page.waitForSelector('[data-screen=ready]');
     expect(
       await s.page.evaluate(() => (window as unknown as { __printCalls: number }).__printCalls),
     ).toBe(0);
+    await s.page.getByRole('button', { name: 'Print', exact: true }).click();
+    await closePrintDialog(s.page);
     await s.page.getByRole('button', { name: 'Yes, printed' }).click();
+    expect(await s.page.locator('#print-root').count()).toBe(0);
     await s.page.waitForSelector('[data-screen=destroyed]', { timeout: 30_000 });
     await o.page.waitForSelector('[data-testid=receipt]', { timeout: 15_000 });
     expect(await o.page.getByTestId('receipt-prints').innerText()).toBe('1');
@@ -107,14 +130,53 @@ describe('printing works however it is started', () => {
   it('the Print button still works and Print again reprints without a second printStarted', async () => {
     const { o, s } = await toReady();
     await s.page.getByRole('button', { name: 'Print', exact: true }).click();
-    await s.page.waitForSelector('[data-screen=confirm]', { timeout: 10_000 });
+    await closePrintDialog(s.page);
     await s.page.getByRole('button', { name: 'Print again' }).click();
-    await s.page.waitForSelector('[data-screen=confirm]', { timeout: 10_000 });
     expect(
       await s.page.evaluate(() => (window as unknown as { __printCalls: number }).__printCalls),
     ).toBe(2);
-    expect((await printedPdf(s)).match(/\/Subtype\s*\/Image/g)?.length).toBe(1);
+    expectPrintPdf(await printPdf(s.page, papers.A4), 1, papers.A4);
+    await closePrintDialog(s.page);
+    expectPrintPdf(await printPdf(s.page, papers.A4), 1, papers.A4, 'closed dialog', true);
     await o.page.getByTestId('destroy-now').click();
     await Promise.all([o.ctx.close(), s.ctx.close()]);
   });
 });
+
+const matrix = (Object.keys(papers) as Paper[]).flatMap((paper) =>
+  [false, true].flatMap((landscape) =>
+    [1, 2, 3].map((count) => ({
+      paper,
+      landscape,
+      orientation: landscape ? 'landscape' : 'portrait',
+      count,
+    })),
+  ),
+);
+
+it.each(matrix)(
+  'prints $count page(s) on $paper in $orientation',
+  async ({ paper, landscape, count }) => {
+    const { o, s } = await toReady(count, paper, landscape);
+    try {
+      const [w, h] = papers[paper];
+      const dimensions = landscape ? ([h, w] as const) : ([w, h] as const);
+      for (const preferCSSPageSize of [true, false]) {
+        for (const displayHeaderFooter of [false, true]) {
+          const name = preferCSSPageSize && !displayHeaderFooter ? 'Print' : 'Print again';
+          await s.page.getByRole('button', { name, exact: true }).click();
+          const pdf = await printPdf(s.page, dimensions, preferCSSPageSize, displayHeaderFooter);
+          await closePrintDialog(s.page);
+          expectPrintPdf(
+            pdf,
+            count,
+            dimensions,
+            `preferCSSPageSize=${preferCSSPageSize}, displayHeaderFooter=${displayHeaderFooter}`,
+          );
+        }
+      }
+    } finally {
+      await Promise.all([o.ctx.close(), s.ctx.close()]);
+    }
+  },
+);

@@ -11,6 +11,7 @@
     "clean": "node -e \"const fs = require('fs'); ['dist', 'build', 'coverage'].forEach(d => fs.rmSync(d, { recursive: true, force: true }));\""
   },
   "devDependencies": {
+    "@despawn/compose": "workspace:*",
     "@despawn/protocol": "workspace:*",
     "vite": "^8.0.0",
     "@despawn/crypto": "workspace:*",

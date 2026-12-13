@@ -69,7 +69,13 @@ describe('round trip', () => {
     ]) {
       const s = await setup(sizes);
       const out = await decodeBundle({ key: s.dec, sessionId: s.sessionId, bytes: s.packed });
-      out.pages.forEach((p, i) => expect(p).toEqual(s.pages[i]));
+      expect(out.pages).toHaveLength(s.pages.length);
+      s.pages.forEach((expected, i) => {
+        const actual = out.pages[i]!;
+        expect(actual).toHaveLength(expected.length);
+        // Generic deep equality reflects over every typed-array index and can exhaust the timeout.
+        expect(actual.findIndex((byte, j) => byte !== expected[j])).toBe(-1);
+      });
     }
   });
 

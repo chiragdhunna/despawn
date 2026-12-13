@@ -1,0 +1,36 @@
+#print-root {
+  display: none;
+}
+
+@page {
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    background: #fff !important;
+  }
+  body > :not(#print-root) {
+    display: none !important;
+  }
+  #print-root[data-print-active] {
+    display: block;
+  }
+  .print-page {
+    display: block;
+    width: var(--sheet-w);
+    height: var(--sheet-h);
+    object-fit: contain;
+    page-break-after: always;
+    break-after: page;
+  }
+  .print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

@@ -1,13 +1,6 @@
+import { mountPrintLayer, type PaperSize, type PrintLayer } from '@despawn/compose';
 import logoUrl from '../../../assets/logo/logo-dark.svg';
 import { t, type Lang, type StringKey } from './i18n.js';
-
-export interface PageView {
-  readonly url: string;
-  readonly width: number;
-  readonly height: number;
-}
-
-export type Paper = 'A4' | 'A5' | 'Letter';
 
 const SEGMENTS = 20;
 
@@ -36,7 +29,7 @@ export class Ui {
   private liveBar: HTMLElement[] = [];
   private liveText: HTMLElement | null = null;
   private offlineNote: HTMLElement | null = null;
-  private printRoot: HTMLElement | null = null;
+  private printLayer: PrintLayer | null = null;
   private printButton: HTMLButtonElement | null = null;
 
   constructor(
@@ -132,9 +125,10 @@ export class Ui {
   }
 
   ready(opts: {
-    pages: readonly PageView[];
+    paper: PaperSize;
     remainingMs: number | null;
     canPrint: boolean;
+    destroyAfterPrint: boolean;
     onPrint: () => void;
   }): void {
     this.mount('ready', () => {
@@ -154,24 +148,13 @@ export class Ui {
       live.appendChild(bar);
       status.appendChild(live);
 
-      const pagesEl = el('div', 'pages');
-      opts.pages.forEach((p, i) => {
-        const wrap = el('figure', 'pageview');
-        const img = el('img', 'pageimg');
-        img.src = p.url;
-        img.alt = `${this.tr('ready.page')} ${i + 1}`;
-        img.draggable = false;
-        img.addEventListener('contextmenu', (e) => e.preventDefault());
-        wrap.appendChild(img);
-        wrap.appendChild(
-          el('figcaption', 'muted', `${this.tr('ready.page')} ${i + 1} / ${opts.pages.length}`),
-        );
-        pagesEl.appendChild(wrap);
-      });
+      const preview = el('div', 'private-preview');
+      preview.setAttribute('aria-hidden', 'true');
 
       const steps = el('ol', 'steps');
       steps.appendChild(el('li', undefined, this.tr('ready.step1')));
       steps.appendChild(el('li', undefined, this.tr('ready.step2')));
+      steps.appendChild(el('li', undefined, this.tr('ready.scale').replace('{paper}', opts.paper)));
 
       const print = el('button', 'btn primary notch', this.tr('ready.print'));
       print.type = 'button';
@@ -183,6 +166,7 @@ export class Ui {
       help.appendChild(el('summary', undefined, this.tr('ready.help')));
       help.appendChild(el('p', 'body', this.tr('ready.helpBody')));
       help.appendChild(el('p', 'body', this.tr('ready.helpHeaders')));
+      help.appendChild(el('p', 'body', this.tr('ready.capture')));
 
       this.offlineNote = el('p', 'warn');
       this.offlineNote.hidden = true;
@@ -190,13 +174,14 @@ export class Ui {
 
       const out = [
         status,
-        pagesEl,
+        preview,
+        el('p', 'body', this.tr(opts.canPrint ? 'ready.private' : 'ready.limit')),
         steps,
         print,
         this.offlineNote,
-        el('p', 'body muted', this.tr('ready.selfDestroy')),
-        help,
       ];
+      if (opts.destroyAfterPrint) out.push(el('p', 'body muted', this.tr('ready.selfDestroy')));
+      out.push(help);
       this.updateLive(opts.remainingMs, true);
       return out;
     });
@@ -278,39 +263,25 @@ export class Ui {
     this.mount(kind, () => this.block(`${kind}.title` as StringKey, `${kind}.body` as StringKey));
   }
 
-  /** Builds the print-only container: one image per page, sized by CSS for the paper. */
-  buildPrint(pages: readonly PageView[], paper: Paper, landscape: boolean): void {
+  /** Preloads printable images without showing them on the screen or in ordinary browser prints. */
+  buildPrint(urls: readonly string[], paper: PaperSize, landscape: boolean): Promise<void> {
     this.clearPrint();
-    const root = el('div', `print-root paper-${paper.toLowerCase()}${landscape ? '-l' : ''}`);
-    root.id = 'print-root';
-    for (const p of pages) {
-      const img = el('img', 'print-page');
-      img.src = p.url;
-      img.alt = '';
-      root.appendChild(img);
-    }
-    document.body.appendChild(root);
-    this.printRoot = root;
+    this.printLayer = mountPrintLayer(urls, paper, landscape);
+    return this.printLayer.ready;
+  }
+
+  setPrintActive(active: boolean): void {
+    this.printLayer?.setActive(active);
   }
 
   clearPrint(): void {
-    if (this.printRoot !== null) {
-      this.printRoot.remove();
-      this.printRoot = null;
-    }
+    this.printLayer?.remove();
+    this.printLayer = null;
   }
 
   /** Removes every element that could still show document content. */
   purge(): void {
     this.clearPrint();
-    const imgs = this.root.getElementsByTagName('img');
-    for (let i = imgs.length - 1; i >= 0; i--) {
-      const img = imgs[i];
-      if (img !== undefined && img.className !== 'logo') {
-        img.removeAttribute('src');
-        img.remove();
-      }
-    }
     this.liveBar = [];
     this.liveText = null;
     this.offlineNote = null;

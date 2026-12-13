@@ -114,6 +114,9 @@ importers:
       '@despawn/bundle':
         specifier: workspace:*
         version: link:../../packages/bundle
+      '@despawn/compose':
+        specifier: workspace:*
+        version: link:../../packages/compose
       '@despawn/crypto':
         specifier: workspace:*
         version: link:../../packages/crypto

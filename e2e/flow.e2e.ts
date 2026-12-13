@@ -14,6 +14,7 @@ import {
   watch,
   type RunningServer,
 } from './helpers.js';
+import { expectPrintPdf, printPdf } from './pdf.js';
 
 let browser: Browser;
 let srv: RunningServer;
@@ -43,7 +44,7 @@ describe('complete flow in real browsers', () => {
     const s = await newPages(browser);
     const ownerErrors = await watch(o.page);
     const shopErrors = await watch(s.page);
-    await stubPrint(s.page);
+    await stubPrint(s.page, true);
     const putBodies: Buffer[] = [];
     o.page.on('request', (r) => {
       if (r.method() === 'PUT' && r.url().includes('/blob'))
@@ -62,7 +63,7 @@ describe('complete flow in real browsers', () => {
     const shopCode = (await s.page.locator('[data-code]').getAttribute('data-code'))!;
     expect(shopCode).toMatch(/^\d{4}$/);
     expect((await browserResidue(s.page)).url).not.toContain('#'); // link secret removed from the address bar
-    expect(await s.page.locator('.pageimg').count()).toBe(0); // nothing visible before approval
+    expect(await s.page.locator('#print-root img').count()).toBe(0);
     expect(shopBlobRequests).toEqual([]); // and no ciphertext fetched
 
     await o.page.getByTestId('takeover').waitFor();
@@ -75,19 +76,12 @@ describe('complete flow in real browsers', () => {
 
     // print layout: exactly one A4 page
     await s.page.getByRole('button', { name: 'Print', exact: true }).click();
-    await s.page.waitForSelector('[data-screen=confirm]');
     expect(
       await s.page.evaluate(() => (window as unknown as { __printCalls: number }).__printCalls),
     ).toBe(1);
-    await s.page.emulateMedia({ media: 'print' });
-    const printed = (await s.page.pdf({ preferCSSPageSize: true, printBackground: true })).toString(
-      'latin1',
-    );
-    await s.page.emulateMedia({ media: 'screen' });
-    const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(printed);
-    expect(Number(box?.[1])).toBeCloseTo(595.28, 0);
-    expect(Number(box?.[2])).toBeCloseTo(841.89, 0);
-    expect((printed.match(/\/Type\s*\/Page[^s]/g) ?? []).length).toBe(1);
+    expectPrintPdf(await printPdf(s.page, [210, 297]), 1, [210, 297]);
+    await s.page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await s.page.waitForSelector('[data-screen=confirm]');
 
     await s.page.getByRole('button', { name: 'Yes, printed' }).click();
     await s.page.waitForSelector('[data-screen=destroyed]', { timeout: 30_000 });
@@ -164,7 +158,7 @@ describe('complete flow in real browsers', () => {
 
     await b.page.waitForSelector('[data-screen=ready]', { timeout: 30_000 });
     await a.page.waitForSelector('[data-screen=destroyed]', { timeout: 15_000 });
-    expect(await a.page.locator('.pageimg').count()).toBe(0);
+    expect(await a.page.locator('#print-root img').count()).toBe(0);
     expect(blobFetches).toHaveLength(1);
     await o.page.getByTestId('destroy-now').click();
     await o.page.waitForSelector('[data-testid=receipt]', { timeout: 15_000 });
@@ -243,7 +237,7 @@ describe('complete flow in real browsers', () => {
     await holdApprove(o.page);
     await s.page.waitForSelector('[data-screen=ready]', { timeout: 30_000 });
     const size = await s.page.evaluate(() => {
-      const i = document.querySelector<HTMLImageElement>('.pageimg')!;
+      const i = document.querySelector<HTMLImageElement>('#print-root img')!;
       return [i.naturalWidth, i.naturalHeight];
     });
     expect(size).toEqual([2480, 3508]);

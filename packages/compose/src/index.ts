@@ -1,5 +1,6 @@
 export const VERSION = '0.0.0';
 export { PAPER_MM, CARD_MM, mmToPx, paperPx, type PaperSize } from './paper.js';
+export { mountPrintLayer, type PrintLayer } from './print.js';
 export {
   computePlacements,
   findContentBox,

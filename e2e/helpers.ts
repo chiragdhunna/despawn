@@ -26,16 +26,20 @@ export async function startApp(): Promise<RunningServer> {
   });
 }
 
-/** A one-page A4 PDF made of rectangles only (no fonts needed): red block, blue block, black rule. */
-export function makePdf(): Buffer {
-  const content =
-    '1 0 0 rg 100 600 300 150 re f 0 0 1 rg 100 300 300 150 re f 0 g 50 50 495 6 re f';
+/** An A4 PDF made of rectangles only, with a different red block on each page. */
+export function makePdf(pageCount = 1): Buffer {
+  const pageIds = Array.from({ length: pageCount }, (_, i) => 3 + 2 * i);
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << >> >>',
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageCount} >>`,
   ];
+  pageIds.forEach((id, i) => {
+    const content = `1 0 0 rg ${100 + i * 45} 600 300 150 re f 0 0 1 rg 100 300 300 150 re f 0 g 50 50 495 6 re f`;
+    objs.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${id + 1} 0 R /Resources << >> >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    );
+  });
   let out = '%PDF-1.4\n';
   const offsets: number[] = [];
   objs.forEach((o, i) => {
@@ -96,16 +100,16 @@ export async function watch(page: Page): Promise<() => Promise<string[]>> {
 }
 
 /** Replaces window.print so headless runs behave like a printer that finished immediately. */
-export async function stubPrint(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+export async function stubPrint(page: Page, manualAfterPrint = false): Promise<void> {
+  await page.addInitScript((manual) => {
     const w = window as unknown as { __printCalls: number };
     w.__printCalls = 0;
     window.print = () => {
       w.__printCalls++;
       window.dispatchEvent(new Event('beforeprint'));
-      setTimeout(() => window.dispatchEvent(new Event('afterprint')), 50);
+      if (!manual) setTimeout(() => window.dispatchEvent(new Event('afterprint')), 50);
     };
-  });
+  }, manualAfterPrint);
 }
 
 export async function newPages(browser: Browser): Promise<{ ctx: BrowserContext; page: Page }> {
@@ -144,10 +148,10 @@ export async function holdApprove(owner: Page, index = 0): Promise<void> {
   await owner.mouse.up();
 }
 
-/** Counts strongly red pixels in the first page image shown on the shop screen. */
+/** Counts strongly red pixels in the first print-only page. */
 export async function redPixels(shop: Page): Promise<number> {
   return shop.evaluate(async () => {
-    const img = document.querySelector<HTMLImageElement>('.pageimg');
+    const img = document.querySelector<HTMLImageElement>('#print-root img');
     if (!img) return -1;
     await img.decode();
     const c = document.createElement('canvas');
