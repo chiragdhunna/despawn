@@ -17,6 +17,7 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 | Reproducible build outputs | Tested locally | Independent clean source builds matched for the Node relay, Cloudflare Worker, owner app and shop viewer. CI compares the files and publishes their SHA-256 checksums in its run summary. |
 | Shop viewer (`apps/viewer`) | Done | Chromium covers handshake, decrypt, black placeholder, blank ordinary print, button print, wipe, and no browser residue. Bundle guard covers ES2018, storage, inline code, and remote URLs. |
 | Owner app (`apps/owner`) | Done for v0.1 scope | Chromium covers PDF and PNG import, layout, page ordering, solid masking on the final raster, live approval, receipt, and direct print with relay requests blocked in a mobile viewport. |
+| Printer test page | Done | A4 raster PDF checked in Chromium. The local sheet contains 100 mm and 85.6 × 54 mm marks to measure on a physical print. |
 | End to end | Chromium | Full flow, two browsers, deny, owner kill, connection loss, ID card sheets, malformed links, insecure origins, and 72 print combinations |
 
 ## Implemented features (v0.1)

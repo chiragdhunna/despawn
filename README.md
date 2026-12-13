@@ -27,7 +27,7 @@ You need to print your PAN card, Aadhaar, passport or a bank statement at a phot
 
 1. On your phone, Despawn flattens the document into page images, adds a purpose watermark, and encrypts the pages.
 2. You give the shop a link (WhatsApp is fine, the link carries no file and no file key).
-3. The shop opens the link in any browser. Nothing to install, no account.
+3. The shop opens the link in a supported browser without an install or account.
 4. Your phone shows who is asking and a 4-digit code. You compare it with the shop screen and approve.
 5. Your phone sends the key, wrapped for the approved tab. The shop page shows a black placeholder. Its **Print** button opens the browser's regular printer dialog, with the options provided by the printer. Ctrl+P or the browser's Print menu outside that attempt prints a blank page.
 6. With the default rules, the shop page clears the document when the operator confirms the print. You can tap **Destroy now** at any time. The session also ends on timeout or connection loss.
@@ -53,6 +53,8 @@ pnpm start
 ```
 
 Use `http://localhost` for local trials on one computer. For a phone, or any other address, the pages must be served over HTTPS because browsers only expose WebCrypto on secure pages. The apps say so when it is missing. See ["Trying it on your phone"](docs/SELF_HOSTING.md#trying-it-on-your-phone-at-home).
+
+In the owner app, open **Settings → Printer test page** to check print scale. Print on A4 at Actual size or 100%, then measure the 100 mm ruler and 85.6 × 54 mm card outline.
 
 ## Documentation
 
@@ -80,8 +82,8 @@ TypeScript monorepo. Owner app: installable PWA (React, Vite, WebCrypto, pdf.js)
 | 0. Spike | Encrypted handshake, PDF render, print on a real shop-style PC |
 | 1. MVP (v0.1) | PDF and images, watermark, ID-card layout, live approval, destroy, self-host |
 | 2. v0.2 | Office/HEIC/TIFF/text, masking, page editing, Hindi UI, phone-direct print |
-| 3. v0.3 | Verification QR and revoke, archives, video frames, optional full-fidelity converter |
-| 4. v1.0 | Hardening, reproducible builds, external review, auto-mask via on-device OCR |
+| 3. v0.3 | Archives, video frames, optional full-fidelity converter |
+| 4. v1.0 | External review and auto-mask via on-device OCR |
 
 ## Prior art
 
@@ -112,7 +114,7 @@ pnpm install
 
 ### Folders
 - `apps/` contains web applications (`owner` PWA and `viewer` shop interface); `packages/` contains shared protocol, crypto, bundle, render, compose, ui, and server core logic.
-- `adapters/` hosts platform adapters (Node is implemented; Cloudflare and AWS are skeletons); `e2e/` holds the real-browser tests; `docs/` and `design/` hold system specifications and visual design tokens.
+- `adapters/` includes Node and Cloudflare deployments and an AWS skeleton. `e2e/` holds the real-browser tests. `docs/` and `design/` hold the system specifications and visual design tokens.
 
 ## Contributing, security, license
 

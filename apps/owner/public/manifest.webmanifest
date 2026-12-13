@@ -1,7 +1,7 @@
 {
   "name": "Despawn",
   "short_name": "Despawn",
-  "description": "Print documents at any shop and leave nothing behind.",
+  "description": "Share a temporary print link that requires your live approval.",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",

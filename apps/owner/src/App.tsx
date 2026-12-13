@@ -21,6 +21,7 @@ import { Button, Field, HoldButton, LifeBar, Segmented, Toggle, useNow } from '.
 import { translate, type Key } from './i18n.js';
 import { MaskEditor } from './MaskEditor.js';
 import { PhonePrint } from './PhonePrint.js';
+import { PrinterTest } from './PrinterTest.js';
 import {
   buildSheets,
   defaultOptions,
@@ -61,6 +62,7 @@ type View =
   | { v: 'rules'; job: Job }
   | { v: 'session'; job: Job; rules: Rules }
   | { v: 'history' }
+  | { v: 'printerTest' }
   | { v: 'settings' };
 
 interface Ctx {
@@ -1085,7 +1087,7 @@ function History(props: { receipts: Receipt[]; onClear: () => void; onBack: () =
   );
 }
 
-function SettingsScreen(props: { onBack: () => void }) {
+function SettingsScreen(props: { onBack: () => void; onPrinterTest: () => void }) {
   const { tr, settings, setSettings } = useApp();
   return (
     <Shell title={tr('settings.title')} onBack={props.onBack}>
@@ -1122,6 +1124,9 @@ function SettingsScreen(props: { onBack: () => void }) {
       <Field label={tr('settings.server')}>
         <code>{window.location.origin}</code>
       </Field>
+      <Button kind="ghost" onClick={props.onPrinterTest} testId="printer-test">
+        {tr('printerTest.title')}
+      </Button>
       <h2 className="h2">{tr('settings.about')}</h2>
       <p className="muted">{tr('settings.aboutText')}</p>
       <p className="muted small">{tr('settings.iosNote')}</p>
@@ -1257,7 +1262,19 @@ export function App() {
       );
       break;
     case 'settings':
-      body = <SettingsScreen onBack={() => setView({ v: 'home' })} />;
+      body = (
+        <SettingsScreen
+          onBack={() => setView({ v: 'home' })}
+          onPrinterTest={() => setView({ v: 'printerTest' })}
+        />
+      );
+      break;
+    case 'printerTest':
+      body = (
+        <Shell title={ctx.tr('printerTest.title')} onBack={() => setView({ v: 'settings' })}>
+          <PrinterTest tr={ctx.tr} />
+        </Shell>
+      );
       break;
   }
   return (
