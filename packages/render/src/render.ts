@@ -1,5 +1,7 @@
 import { sniffLoose, type FileType } from './sniff.js';
 import { readText, TEXT_COLUMNS, TEXT_LINES_PER_PAGE, type TextLayout } from './text-layout.js';
+import { TiffError } from './tiff-plan.js';
+import { openTiff } from './tiff-source.js';
 
 export type RenderErrorCode =
   | 'UNSUPPORTED'
@@ -224,6 +226,13 @@ export async function openSource(
   }
   if (type === 'pdf') {
     return openPdf(file, opts.dpi ?? 200, opts.password);
+  }
+  if (type === 'tiff') {
+    try {
+      return await openTiff(file, MAX_SOURCE_PAGES);
+    } catch (error) {
+      throw new RenderError(error instanceof TiffError ? error.code : 'CORRUPT');
+    }
   }
   return openImage(file, type);
 }

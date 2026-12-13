@@ -9,6 +9,7 @@ export type FileType =
   | 'avif'
   | 'heic'
   | 'heif'
+  | 'tiff'
   | 'text'
   | 'unknown';
 
@@ -45,6 +46,7 @@ export function sniff(head: Uint8Array): FileType {
   if (starts(head, [0x52, 0x49, 0x46, 0x46]) && starts(head, [0x57, 0x45, 0x42, 0x50], 8))
     return 'webp';
   if (starts(head, [0x42, 0x4d])) return 'bmp';
+  if (starts(head, [0x49, 0x49, 42, 0]) || starts(head, [0x4d, 0x4d, 0, 42])) return 'tiff';
   const still = stillImageBrand(head);
   if (still !== null) return still;
   const text = new TextDecoder('utf-8').decode(head.subarray(0, 512)).trimStart().toLowerCase();

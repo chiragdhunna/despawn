@@ -75,6 +75,8 @@ Renderer names are **candidates to validate in Phase 0**. Check current versions
 
 The owner app also prints UTF-8 text using fixed-width pages. It aligns consistently delimited CSV and TSV columns, and prints Markdown, JSON, and code as literal source text. These inputs are read on-device in a worker with a 1 MiB input limit and the same 50-page limit as PDFs. AVIF and HEIC/HEIF use the browser's own decoder. HEIC/HEIF requires a compatible browser, such as Safari 17 or later. [Safari 17 image support](https://developer.apple.com/documentation/safari-release-notes/safari-17-release-notes)
 
+Classic multi-page TIFF files open in a dedicated worker. The decoder handles strip-based uncompressed, CCITT Group 3 and 4, LZW, and PackBits images with up to 12 megapixels per page. Tiled, high-bit-depth, JPEG-compressed, and Deflate-compressed TIFF variants use the system Print to PDF fallback. Individual TIFF pages decode as needed for preview or printing.
+
 ### Documents
 
 | Format | Renderer (candidate) | Level | Phase | Notes |
