@@ -25,7 +25,7 @@ The public repository's standard GitHub Actions job now builds the app and runs 
 | Name | Version | Licence | Size | Reason |
 |---|---|---|---|---|
 | PyMuPDF | 1.26.7 | AGPL-3.0 or Artifex commercial licence | 18.4 MB Windows wheel | Already used by the PDF tests. This step pins the test-only executable dependency. |
-| actions/setup-python | 7.0.1 | MIT | Hosted action | Provides Python and caches pip downloads on the standard runner. |
+| actions/setup-python | 6.3.0 | MIT | Hosted action | Provides Python and caches pip downloads on the standard runner. |
 
 ## Decisions made
 
@@ -38,7 +38,7 @@ none
 
 ## Noticed, not done
 
-1. The first hosted CI run can be inspected after pushing these commits.
+1. The first hosted run failed during job setup because GitHub could not resolve the action pin. The replacement is the commit confirmed by the upstream `v6.3.0` tag. The unchanged local checks passed again from a separate clean checkout with the replacement pin.
 2. Physical printers, real phones, and the native print dialog still need hands-on testing.
 
 ## Commits
