@@ -63,6 +63,8 @@ pnpm build
 pnpm start   # or: PORT=8080 pnpm start
 ```
 
+To verify a build, use the source commit, Node and pnpm versions, and platform recorded in the GitHub Actions run. After installing from the frozen lockfile and building, run `node scripts/build-checksums.mjs` and compare the sorted SHA-256 list with the run's summary. CI rebuilds from an independent clean archive and compares all Node, Worker, owner app, and shop viewer outputs byte for byte.
+
 ## What the server keeps
 
 Encrypted bundles (deleted when downloaded, when the session ends, or when the process restarts), session state in memory, and short-lived rate-limit counters keyed by a salted hash of the client address. Logs are structured events with no content, file names, keys or tokens. The server cannot decrypt anything: the key only ever travels from the owner's phone to the approved shop browser.
@@ -73,7 +75,7 @@ Encrypted bundles (deleted when downloaded, when the session ends, or when the p
 - Run one instance. Sessions live in memory, so there is no shared state between instances.
 - Back up nothing. There is nothing worth keeping.
 - If you serve a public instance, publish a privacy notice and add an abuse contact. The relay cannot inspect content, so rely on the size, time and rate limits.
-- The Dockerfile and compose file are untested builds on the author's machine. Report problems.
+- The Docker Compose CI smoke test builds the image and checks relay health and the owner page from outside the container.
 
 ## Optional Cloudflare deployment
 

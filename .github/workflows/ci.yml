@@ -59,3 +59,30 @@ jobs:
 
       - name: Check the viewer bundle
         run: pnpm check:viewer
+
+      - name: Rebuild from a clean source archive and compare output
+        shell: bash
+        run: |
+          rebuild="$(mktemp -d)"
+          git archive HEAD | tar -x -C "$rebuild"
+          pnpm --dir "$rebuild" install --offline --frozen-lockfile
+          pnpm --dir "$rebuild" build
+          node scripts/build-checksums.mjs > "$RUNNER_TEMP/despawn-build.sha256"
+          node scripts/build-checksums.mjs "$rebuild" > "$RUNNER_TEMP/despawn-rebuild.sha256"
+          diff -u "$RUNNER_TEMP/despawn-build.sha256" "$RUNNER_TEMP/despawn-rebuild.sha256"
+          echo "Matched $(wc -l < "$RUNNER_TEMP/despawn-build.sha256") build files"
+          {
+            echo '### Despawn build checksums'
+            echo "$(node --version) on $(node -p 'process.platform + \"/\" + process.arch'), pnpm $(pnpm --version)"
+            echo '```text'
+            cat "$RUNNER_TEMP/despawn-build.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke-test the Docker Compose deployment
+        shell: bash
+        run: |
+          trap 'docker compose logs --no-color; docker compose down' EXIT
+          docker compose up --detach --build --wait --wait-timeout 90
+          curl --fail --silent --show-error http://127.0.0.1:8080/v1/health
+          curl --fail --silent --show-error http://127.0.0.1:8080/app/ | grep -F 'id="root"'
