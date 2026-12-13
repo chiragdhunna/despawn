@@ -1,10 +1,12 @@
 import type { Manifest } from '@despawn/bundle';
 import {
+  applyMasks,
   buildWatermarkText,
   composeSheet,
   encodeCanvas,
   type ColorMode,
   type LayoutKind,
+  type MaskRegion,
   type PaperSize,
   type SourceImage,
   type StampStyle,
@@ -22,6 +24,8 @@ export interface PrepareOptions {
   opacity: number;
   autoCrop: boolean;
   include: boolean[];
+  order: number[];
+  masks: Readonly<Partial<Record<number, readonly MaskRegion[]>>>;
 }
 
 export const MAX_SHEETS = 50;
@@ -43,6 +47,8 @@ export function defaultOptions(
     opacity: 0.16,
     autoCrop: false,
     include: new Array<boolean>(pageCount).fill(true),
+    order: Array.from({ length: pageCount }, (_, index) => index),
+    masks: {},
   };
 }
 
@@ -60,7 +66,7 @@ export function todayISO(): string {
 
 /** Groups included page indexes into sheets: one sheet per page, or all cards on one sheet. */
 export function groupSheets(o: PrepareOptions): number[][] {
-  const idx = o.include.map((on, i) => (on ? i : -1)).filter((i) => i >= 0);
+  const idx = o.order.filter((i) => o.include[i]);
   return o.layout === 'idcard' ? (idx.length > 0 ? [idx] : []) : idx.map((i) => [i]);
 }
 
@@ -93,6 +99,7 @@ async function sheetFor(
     for (const i of group) {
       const r = await source.renderPage(i, renderDpi);
       rendered.push(r);
+      applyMasks(r.canvas, o.masks[i] ?? []);
       imgs.push({ image: r.canvas, width: r.width, height: r.height });
     }
     return composeSheet(imgs, {
@@ -116,8 +123,9 @@ export async function renderPreview(
   source: Source,
   o: PrepareOptions,
   ref: string,
+  sheetIndex = 0,
 ): Promise<HTMLCanvasElement | null> {
-  const group = groupSheets(o)[0];
+  const group = groupSheets(o)[sheetIndex];
   if (group === undefined) return null;
   return sheetFor(source, group, o, ref, 100, 70);
 }

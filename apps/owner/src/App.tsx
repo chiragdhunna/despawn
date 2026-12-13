@@ -19,10 +19,12 @@ import {
 } from 'react';
 import { Button, Field, HoldButton, LifeBar, Segmented, Toggle, useNow } from './components.js';
 import { translate, type Key } from './i18n.js';
+import { MaskEditor } from './MaskEditor.js';
 import { PhonePrint } from './PhonePrint.js';
 import {
   buildSheets,
   defaultOptions,
+  groupSheets,
   makeRef,
   renderPreview,
   validateSelection,
@@ -300,6 +302,10 @@ function Prepare(props: {
   const o = props.job.options;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [busy, setBusy] = useState(false);
+  const [maskOpen, setMaskOpen] = useState(false);
+  const [sheetIndex, setSheetIndex] = useState(0);
+  const sheetCount = groupSheets(o).length;
+  const previewIndex = Math.max(0, Math.min(sheetIndex, sheetCount - 1));
   const optKey = JSON.stringify(o);
   const [customPurpose, setCustomPurpose] = useState(
     !(PURPOSES as readonly string[]).includes(o.purpose),
@@ -312,10 +318,14 @@ function Prepare(props: {
     const id = setTimeout(async () => {
       setBusy(true);
       try {
-        const c = await renderPreview(props.job.source, o, props.job.ref);
+        const c = await renderPreview(props.job.source, o, props.job.ref, previewIndex);
         const target = canvas.current;
         if (cancelled || c === null || target === null) {
           if (c !== null) c.width = 0;
+          if (c === null && !cancelled && target !== null) {
+            target.width = 0;
+            delete target.dataset.ready;
+          }
           return;
         }
         target.width = c.width;
@@ -333,7 +343,7 @@ function Prepare(props: {
       cancelled = true;
       clearTimeout(id);
     };
-  }, [optKey]);
+  }, [optKey, previewIndex]);
 
   const sel = validateSelection(o);
   const selMsg =
@@ -345,12 +355,54 @@ function Prepare(props: {
           ? tr('prepare.tooManyCards')
           : null;
   const purposeValue = customPurpose ? '__custom' : o.purpose;
+  const movePage = (position: number, offset: -1 | 1): void => {
+    const next = position + offset;
+    if (next < 0 || next >= o.order.length) return;
+    const order = [...o.order];
+    const page = order.splice(position, 1)[0];
+    if (page === undefined) return;
+    order.splice(next, 0, page);
+    set('order', order);
+  };
   return (
     <Shell title={tr('prepare.title')} step={`2 ${tr('step.of')} 4`} onBack={props.onBack}>
       <div className="preview notch" aria-busy={busy}>
         <canvas ref={canvas} data-testid="preview" aria-label={tr('prepare.preview')} />
       </div>
       <p className="muted small">{tr('prepare.preview')}</p>
+      {sheetCount > 1 ? (
+        <div className="row">
+          <Button disabled={previewIndex === 0} onClick={() => setSheetIndex(previewIndex - 1)}>
+            {tr('prepare.previousSheet')}
+          </Button>
+          <span className="num">
+            {previewIndex + 1} / {sheetCount}
+          </span>
+          <Button
+            disabled={previewIndex === sheetCount - 1}
+            onClick={() => setSheetIndex(previewIndex + 1)}
+          >
+            {tr('prepare.nextSheet')}
+          </Button>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        className="btn secondary notch full"
+        aria-expanded={maskOpen}
+        onClick={() => setMaskOpen(!maskOpen)}
+        data-testid="edit-masks"
+      >
+        {tr(maskOpen ? 'mask.close' : 'mask.title')}
+      </button>
+      {maskOpen ? (
+        <MaskEditor
+          source={props.job.source}
+          masks={o.masks}
+          onChange={(page, masks) => set('masks', { ...o.masks, [page]: masks })}
+          tr={tr}
+        />
+      ) : null}
 
       <Field label={tr('prepare.layout')}>
         <Segmented<LayoutKind>
@@ -473,25 +525,46 @@ function Prepare(props: {
       </Field>
       {props.job.pageCount > 1 ? (
         <Field label={tr('prepare.pages')}>
-          <div className="seg-group">
-            {o.include.map((on, i) => (
-              <button
-                key={i}
-                type="button"
-                role="checkbox"
-                aria-checked={on}
-                className={on ? 'chip on' : 'chip'}
-                onClick={() =>
-                  set(
-                    'include',
-                    o.include.map((x, j) => (j === i ? !x : x)),
-                  )
-                }
-              >
-                {tr('prepare.page')} {i + 1}
-              </button>
+          <ol className="page-order">
+            {o.order.map((page, position) => (
+              <li key={page} className="row between">
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={o.include[page] ?? false}
+                    onChange={(event) => {
+                      const include = [...o.include];
+                      include[page] = event.target.checked;
+                      set('include', include);
+                    }}
+                  />
+                  {tr('prepare.page')} {page + 1}
+                </label>
+                <div className="row">
+                  {([-1, 1] as const).map((offset) => {
+                    const up = offset < 0;
+                    const positionAfter = position + offset;
+                    return (
+                      <button
+                        key={offset}
+                        type="button"
+                        className="chip"
+                        disabled={positionAfter < 0 || positionAfter >= o.order.length}
+                        aria-label={tr(up ? 'prepare.moveUp' : 'prepare.moveDown').replace(
+                          '{page}',
+                          String(page + 1),
+                        )}
+                        onClick={() => movePage(position, offset)}
+                        data-testid={`move-page-${page + 1}-${up ? 'up' : 'down'}`}
+                      >
+                        {up ? '↑' : '↓'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </li>
             ))}
-          </div>
+          </ol>
         </Field>
       ) : null}
       {selMsg !== null ? <p className="warn">{selMsg}</p> : null}

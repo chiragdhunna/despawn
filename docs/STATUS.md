@@ -13,26 +13,26 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 | Relay core (`packages/server-core`) | Done | 31 tests with real crypto and a manual clock: tokens, single approval, two shops, heartbeats, timeouts, kill, caps |
 | Node server (`adapters/node`) | Done | Real HTTP and WebSocket tests, path traversal, headers and CSP, limits, startup purge |
 | Shop viewer (`apps/viewer`) | Done | Chromium covers handshake, decrypt, black placeholder, blank ordinary print, button print, wipe, and no browser residue. Bundle guard covers ES2018, storage, inline code, and remote URLs. |
-| Owner app (`apps/owner`) | Done for v0.1 scope | Chromium covers PDF and PNG import, layout, live approval, receipt, and direct print with relay requests blocked in a mobile viewport. |
+| Owner app (`apps/owner`) | Done for v0.1 scope | Chromium covers PDF and PNG import, layout, page ordering, solid masking on the final raster, live approval, receipt, and direct print with relay requests blocked in a mobile viewport. |
 | End to end | Chromium | Full flow, two browsers, deny, owner kill, connection loss, ID card sheets, malformed links, insecure origins, and 72 print combinations |
 
 ## Implemented features (v0.1)
 
-PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts: full page, fit, ID card at actual size (with automatic margin trimming and crop marks). Paper A4, A5, Letter, portrait or landscape. Colour, grey, black and white. Purpose-bound watermark and the self-attested stamp with a reference code. Page selection. Rules: link validity, visible time, number of prints, destroy after print. Link and QR code. Live approval with a matching 4-digit code and hold-to-confirm. Live countdown and **Destroy now**. Local receipts. English and Hindi (Hindi needs native review). Dark and Paper themes. Installable PWA with an offline app shell. Screen wake lock during a session.
+PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts: full page, fit, ID card at actual size (with automatic margin trimming and crop marks). Paper A4, A5, Letter, portrait or landscape. Colour, grey, black and white. Purpose-bound watermark and the self-attested stamp with a reference code. Page selection, reordering, and per-page masks. Solid black replaces the covered pixels. Blur is for obscuring details where reliable removal is unnecessary. Rules: link validity, visible time, number of prints, destroy after print. Link and QR code. Live approval with a matching 4-digit code and hold-to-confirm. Live countdown and **Destroy now**. Local receipts. English and Hindi (Hindi needs native review). Dark and Paper themes. Installable PWA with an offline app shell. Screen wake lock during a session.
 
 ## Not implemented yet
 
 | Item | Requirement |
 |---|---|
-| Masking regions, automatic ID-number masking | PRP-06, PRP-09 |
+| Automatic ID-number masking | PRP-09 |
 | HEIC, TIFF, Office, text, archives, video and other formats | ING-05 to ING-09 |
-| Page reordering | PRP-07 |
-| Verification QR and revocation | VER-01 to VER-03 |
 | Web Push for approval requests | APR-05 |
 | Android share target (the file picker works) | ING-01 |
 | Cloudflare and AWS adapters | HOST-02, HOST-03 |
 | Turnstile or proof-of-work on session creation (the hook `verifyChallenge` exists) | SEC-07 |
 | Reproducible builds, independent security review | SEC-05, SEC-09 |
+
+The optional public verification QR and revocation service are outside the current plan. Shop links and their sharing QR codes still use short-lived live approval.
 
 ## Not verified
 

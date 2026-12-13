@@ -149,9 +149,9 @@ export async function holdApprove(owner: Page, index = 0): Promise<void> {
 }
 
 /** Counts strongly red pixels in the first print-only page. */
-export async function redPixels(shop: Page): Promise<number> {
-  return shop.evaluate(async () => {
-    const img = document.querySelector<HTMLImageElement>('#print-root img');
+export async function redPixels(shop: Page, pageIndex = 0): Promise<number> {
+  return shop.evaluate(async (index) => {
+    const img = document.querySelectorAll<HTMLImageElement>('#print-root img')[index];
     if (!img) return -1;
     await img.decode();
     const c = document.createElement('canvas');
@@ -165,7 +165,7 @@ export async function redPixels(shop: Page): Promise<number> {
     for (let i = 0; i < d.length; i += 4)
       if ((d[i] ?? 0) > 180 && (d[i + 1] ?? 255) < 90 && (d[i + 2] ?? 255) < 90) n++;
     return n;
-  });
+  }, pageIndex);
 }
 
 /** Everything the shop page could have left behind in the browser. */
