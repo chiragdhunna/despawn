@@ -301,7 +301,7 @@ The owner chooses **Print from my phone** from Prepare. The same preparation pip
 
 ## 11. Deployment targets
 
-Status: `adapters/node` is implemented and tested (Docker files included, see SELF_HOSTING.md). `adapters/cloudflare` and `adapters/aws` are skeletons.
+The Node and Cloudflare adapters are implemented. The Cloudflare adapter is tested against local Workers, Durable Objects, and R2. Live Cloudflare deployment and the community AWS adapter remain open. [Self-hosting](SELF_HOSTING.md)
 
 Core logic lives in `packages/server-core` behind ports (`SessionStore`, `BlobStore`, `Clock`, `Challenge`), with three adapters:
 

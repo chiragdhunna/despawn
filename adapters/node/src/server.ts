@@ -5,6 +5,8 @@ import type { Duplex } from 'node:stream';
 import { MAX_FRAME_BYTES, isSessionId, isToken32 } from '@despawn/protocol';
 import {
   Relay,
+  appCsp,
+  privateResponseHeaders,
   systemScheduler,
   type Logger,
   type RelayConfig,
@@ -45,12 +47,7 @@ const TOKEN_PREFIX = 'token.';
 const JSON_LIMIT = 4096;
 
 function baseHeaders(): Record<string, string> {
-  return {
-    'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Robots-Tag': 'noindex',
-  };
+  return { ...privateResponseHeaders };
 }
 
 function safeHost(req: IncomingMessage): string {
@@ -60,33 +57,11 @@ function safeHost(req: IncomingMessage): string {
 
 /** CSP for the shop viewer page. Everything is same-origin, nothing inline. */
 export function viewerCsp(host: string): string {
-  return [
-    "default-src 'none'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "img-src blob: 'self'",
-    `connect-src 'self' ws://${host} wss://${host}`,
-    "font-src 'self'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join('; ');
+  return appCsp(host, 'viewer');
 }
 
 export function ownerCsp(host: string): string {
-  return [
-    "default-src 'none'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "img-src 'self' blob: data:",
-    "worker-src 'self' blob:",
-    `connect-src 'self' ws://${host} wss://${host} blob:`,
-    "font-src 'self'",
-    "manifest-src 'self'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join('; ');
+  return appCsp(host, 'owner');
 }
 
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
@@ -269,7 +244,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       if (method === 'DELETE') {
         const token = bearer(req);
         const r = isToken32(token)
-          ? relay.deleteSession(id, token)
+          ? await relay.deleteSession(id, token)
           : { status: 403, json: { error: 'FORBIDDEN' } };
         respond(res, r);
         return;
@@ -348,7 +323,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     socket.destroy();
   };
 
-  server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const m = /^\/v1\/sessions\/([A-Za-z0-9_-]+)\/(owner|shop)$/.exec(url.pathname);
     if (m === null || !isSessionId(m[1] ?? '')) {
@@ -376,7 +351,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         ? String(req.headers['cf-ipcountry'])
         : undefined;
 
-    wss.handleUpgrade(req, socket, Buffer.alloc(0), (ws: WebSocket) => {
+    wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+      // Authenticate the owner before processing any frames, including those sent during upgrade.
+      ws.pause();
       const rs: RelaySocket = {
         send: (t) => ws.send(t),
         close: () => ws.close(1000),
@@ -384,27 +361,37 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           return ws.readyState === WebSocket.OPEN;
         },
       };
-      const handler: SocketHandler | null =
-        role === 'owner'
-          ? relay.attachOwner(id, ownerToken, rs)
-          : relay.attachShop(id, rs, approxCountry === undefined ? {} : { approxCountry });
-      if (handler === null) {
-        ws.close(1008);
-        return;
-      }
+      let handler: SocketHandler | null = null;
       sockets.set(ip, (sockets.get(ip) ?? 0) + 1);
       ws.on('message', (data, isBinary) => {
         if (isBinary) {
           ws.close(1003);
           return;
         }
-        handler.onMessage(data.toString('utf8'));
+        handler?.onMessage(data.toString('utf8'));
       });
       ws.on('close', () => {
         sockets.set(ip, Math.max(0, (sockets.get(ip) ?? 1) - 1));
-        handler.onClose();
+        handler?.onClose();
       });
       ws.on('error', () => ws.terminate());
+      void (async () => {
+        try {
+          handler =
+            role === 'owner'
+              ? await relay.attachOwner(id, ownerToken, rs)
+              : relay.attachShop(id, rs, approxCountry === undefined ? {} : { approxCountry });
+          if (handler === null) {
+            ws.close(1008);
+          } else if (!rs.isOpen) {
+            handler.onClose();
+          }
+        } catch {
+          ws.close(1011);
+        } finally {
+          ws.resume();
+        }
+      })();
     });
   });
 

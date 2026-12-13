@@ -12,6 +12,7 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 | Print bundle (`packages/bundle`) | Done | Round trips, every single-bit flip rejected, truncation, reordering, trailing data |
 | Relay core (`packages/server-core`) | Done | 31 tests with real crypto and a manual clock: tokens, single approval, two shops, heartbeats, timeouts, kill, caps |
 | Node server (`adapters/node`) | Done | Real HTTP and WebSocket tests, path traversal, headers and CSP, limits, startup purge |
+| Cloudflare adapter (`adapters/cloudflare`) | Tested locally | Chromium approval and document wipe against local Workers, SQLite Durable Objects, and R2. The release package also passes the Wrangler dry run. |
 | Shop viewer (`apps/viewer`) | Done | Chromium covers handshake, decrypt, black placeholder, blank ordinary print, button print, wipe, and no browser residue. Bundle guard covers ES2018, storage, inline code, and remote URLs. |
 | Owner app (`apps/owner`) | Done for v0.1 scope | Chromium covers PDF and PNG import, layout, page ordering, solid masking on the final raster, live approval, receipt, and direct print with relay requests blocked in a mobile viewport. |
 | End to end | Chromium | Full flow, two browsers, deny, owner kill, connection loss, ID card sheets, malformed links, insecure origins, and 72 print combinations |
@@ -28,7 +29,7 @@ PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts
 | HEIC, TIFF, Office, text, archives, video and other formats | ING-05 to ING-09 |
 | Web Push for approval requests | APR-05 |
 | Android share target (the file picker works) | ING-01 |
-| Cloudflare and AWS adapters | HOST-02, HOST-03 |
+| Community AWS adapter | HOST-03 |
 | Turnstile or proof-of-work on session creation (the hook `verifyChallenge` exists) | SEC-07 |
 | Reproducible builds, independent security review | SEC-05, SEC-09 |
 
@@ -42,6 +43,7 @@ The optional public verification QR and revocation service are outside the curre
 - Password-protected PDFs (the prompt exists, the path has no automated test).
 - The Docker image and compose file (no Docker was available when they were written).
 - GitHub Actions now includes the Chromium suite and viewer bundle guard. The CI run on GitHub is verified separately from local tests.
+- Live Cloudflare deployment and accounting under production load. Local R2 and Durable Objects run without a Cloudflare account.
 - Hindi strings, which were written without native review.
 
 ## Known limits (by design)

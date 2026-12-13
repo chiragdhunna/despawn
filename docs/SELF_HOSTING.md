@@ -72,6 +72,38 @@ Encrypted bundles (deleted when downloaded, when the session ends, or when the p
 - If you serve a public instance, publish a privacy notice and add an abuse contact. The relay cannot inspect content, so rely on the size, time and rate limits.
 - The Dockerfile and compose file are untested builds on the author's machine. Report problems.
 
+## Optional Cloudflare deployment
+
+The Cloudflare adapter serves both apps on the Worker origin. A SQLite-backed Durable Object coordinates each session, and a separate object enforces daily and per-client limits. R2 stores encrypted bundles in a private bucket. The owner bearer token is returned once and only its SHA-256 verifier enters durable session storage. The relay deletes a bundle when it is downloaded or when the session ends.
+
+### Test on your computer
+
+Run these commands from the repository root. Wrangler uses local storage and needs no Cloudflare account for this step.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter @despawn/adapter-cloudflare dev
+```
+
+Open `http://localhost:8787/app/`. To check the deployment package without uploading it, run `pnpm --filter @despawn/adapter-cloudflare exec wrangler deploy --dry-run`.
+
+### Deploy to your account
+
+Use a Workers Free account with SQLite Durable Objects and a private Standard R2 bucket. R2 requires subscription checkout. The bucket has a free allowance, and account-wide usage above that allowance can incur charges. The Node self-hosted route above works without an R2 account. [R2 setup](https://developers.cloudflare.com/r2/get-started/) · [R2 pricing](https://developers.cloudflare.com/r2/pricing/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+1. Enable R2 in the dashboard, then authenticate Wrangler with `pnpm --filter @despawn/adapter-cloudflare exec wrangler login`.
+2. Create a private bucket named `despawn-ciphertext`, or set `bucket_name` in `adapters/cloudflare/wrangler.jsonc` to your private bucket's name. Keep public bucket access disabled.
+3. Set a one-day expiration rule for the `blob/` prefix as a cleanup backstop.
+
+   ```bash
+   pnpm --filter @despawn/adapter-cloudflare exec wrangler r2 bucket lifecycle add despawn-ciphertext session-backstop blob/ --expire-days 1
+   ```
+
+4. Run `pnpm build` and `pnpm --filter @despawn/adapter-cloudflare run deploy`. Open the printed HTTPS address at `/app/`.
+
+The adapter defaults to 100 new sessions per UTC day, 25 active sessions, 20 creations per minute per client, and 40 open sockets per client. The corresponding Worker variables are `MAX_SESSIONS_PER_DAY`, `MAX_ACTIVE_SESSIONS`, `CREATES_PER_MINUTE_PER_IP`, and `MAX_SOCKETS_PER_IP`. These application limits bound admitted traffic. Cloudflare usage and cost also depend on the account and incoming requests. [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) · [R2 object lifecycle](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
+
 ## Optional managed setup for partner shops
 
 A shop that manages its Chrome installation can set `PrinterTypeDenyList` to include `pdf` and remove Chrome's built-in Save as PDF destination. Configure operating-system PDF printers separately. Silent kiosk printing sends jobs to the configured default printer and skips the usual controls for options such as duplex and colour. These changes require access to the shop computer and leave screenshots and cameras outside the policy's control. [Chrome printer destination policy](https://chromium.googlesource.com/chromium/src/+/HEAD/components/policy/resources/templates/policy_definitions/Printing/PrinterTypeDenyList.yaml) · [Chrome silent printing policy](https://chromeenterprise.google/policies/silent-printing-enabled/)

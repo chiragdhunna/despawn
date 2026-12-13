@@ -94,12 +94,12 @@ class Owner {
       const put = await relay.putBlob(o.id, o.token, packed);
       expect(put.status).toBe(204);
     }
-    o.attach();
+    await o.attach();
     return o;
   }
 
-  attach(): void {
-    this.handler = relay.attachOwner(this.id, this.token, this.sock);
+  async attach(): Promise<void> {
+    this.handler = await relay.attachOwner(this.id, this.token, this.sock);
     expect(this.handler).not.toBeNull();
   }
 
@@ -355,15 +355,43 @@ describe('what the shop cannot do', () => {
 });
 
 describe('what the owner controls', () => {
+  it('does not admit a second upload or keep a late write after a cancellation', async () => {
+    const o = await Owner.create(RULES, false);
+    const originalPut = blobs.put.bind(blobs);
+    let writeStarted!: () => void;
+    let permitWrite!: () => void;
+    const started = new Promise<void>((resolve) => {
+      writeStarted = resolve;
+    });
+    const permit = new Promise<void>((resolve) => {
+      permitWrite = resolve;
+    });
+    blobs.put = async (id, bytes) => {
+      writeStarted();
+      await permit;
+      await originalPut(id, bytes);
+    };
+    const upload = relay.putBlob(o.id, o.token, new Uint8Array(10));
+    await started;
+    try {
+      expect((await relay.putBlob(o.id, o.token, new Uint8Array(10))).status).toBe(409);
+      expect((await relay.deleteSession(o.id, o.token)).status).toBe(204);
+    } finally {
+      permitWrite();
+    }
+    expect((await upload).status).toBe(409);
+    expect(blobs.map.size).toBe(0);
+  });
+
   it('only the owner token can upload, delete or attach', async () => {
     const o = await Owner.create({ ...RULES }, false);
     expect(
       (await relay.putBlob(o.id, base64urlEncode(new Uint8Array(32)), new Uint8Array(10))).status,
     ).toBe(403);
-    expect(relay.deleteSession(o.id, base64urlEncode(new Uint8Array(32))).status).toBe(403);
-    expect(relay.attachOwner(o.id, 'AAAA', new FakeSocket())).toBeNull();
+    expect((await relay.deleteSession(o.id, base64urlEncode(new Uint8Array(32)))).status).toBe(403);
+    expect(await relay.attachOwner(o.id, 'AAAA', new FakeSocket())).toBeNull();
     expect((await relay.putBlob('nope', o.token, new Uint8Array(10))).status).toBe(404);
-    expect(relay.deleteSession(o.id, o.token).status).toBe(204);
+    expect((await relay.deleteSession(o.id, o.token)).status).toBe(204);
   });
 
   it('upload is limited to once, to the declared size, and to the CREATED state', async () => {
@@ -401,7 +429,7 @@ describe('what the owner controls', () => {
 
   it('cancel before anyone opens the link deletes the ciphertext', async () => {
     const o = await Owner.create();
-    expect(relay.deleteSession(o.id, o.token).status).toBe(204);
+    expect((await relay.deleteSession(o.id, o.token)).status).toBe(204);
     expect(blobs.map.size).toBe(0);
     expect(o.sock.last('destroyed')?.reason).toBe('CANCELLED');
   });
@@ -410,7 +438,7 @@ describe('what the owner controls', () => {
     const o = await Owner.create();
     await Shop.open(o);
     const again = new FakeSocket();
-    relay.attachOwner(o.id, o.token, again);
+    await relay.attachOwner(o.id, o.token, again);
     expect(again.last('status')?.pending).toBe(1);
     expect(again.last('request')).toBeDefined();
   });
@@ -429,6 +457,57 @@ describe('what the owner controls', () => {
     o.send({ t: 'deny', reqId: o.requests()[0]!.reqId });
     expect(s.sock.last('denied')).toBeDefined();
     expect(o.sock.last('status')?.state).toBe('ARMED');
+  });
+});
+
+describe('hibernating relay checkpoints', () => {
+  it('restores pending approval with the same sockets and keeps a download single-use', async () => {
+    const o = await Owner.create();
+    const shop = await Shop.open(o);
+    const sockets = new Map([
+      ['owner', o.sock],
+      ['shop', shop.sock],
+    ]);
+    const checkpoint = () => {
+      const data = relay.checkpoint(
+        o.id,
+        (socket) => [...sockets].find(([, candidate]) => socket === candidate)?.[0],
+      );
+      expect(data).not.toBeNull();
+      const copy = structuredClone(data!);
+      expect(JSON.stringify(copy)).not.toContain(o.token);
+      expect(JSON.stringify(copy)).not.toContain(MARKER);
+      return copy;
+    };
+    const wake = () => {
+      const saved = checkpoint();
+      const awakened = new Relay({ blobs, scheduler: new ManualScheduler() });
+      const handlers = awakened.restore(saved, sockets);
+      relay = awakened;
+      o.handler = handlers.get('owner') ?? null;
+      shop.handler = handlers.get('shop') ?? null;
+    };
+    wake();
+    await o.approve(o.requests()[0]!);
+    wake();
+    const token = shop.sock.last('released')?.blobToken as string;
+    expect((await relay.getBlob(o.id, token)).status).toBe(200);
+    wake();
+    expect((await relay.getBlob(o.id, token)).status).toBe(404);
+    o.send({ t: 'kill' });
+    expect(shop.sock.last('kill')?.reason).toBe('OWNER_KILLED');
+  });
+
+  it('runs an original link expiry even when the object wakes after the deadline', async () => {
+    const o = await Owner.create();
+    const saved = relay.checkpoint(o.id, () => 'owner')!;
+    const clock = new ManualScheduler();
+    await clock.advance(RULES.linkTtlMs + 1);
+    const awakened = new Relay({ blobs, scheduler: clock });
+    awakened.restore(saved, new Map([['owner', o.sock]]));
+    await clock.advance(0);
+    expect(blobs.map.size).toBe(0);
+    expect(o.sock.last('destroyed')?.reason).toBe('LINK_EXPIRED');
   });
 });
 

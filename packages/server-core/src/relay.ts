@@ -7,6 +7,8 @@ import {
   MAX_PAGES,
   MAX_PENDING_REQUESTS,
   createSession,
+  isSessionId,
+  isToken32,
   parseCreateSessionRequest,
   parseOwnerToRelay,
   parseShopToRelay,
@@ -21,8 +23,9 @@ import {
   type SessionModel,
   type ShopToRelay,
   type ShopToRelayHello,
-  type TimerName,
+  type TerminalReason,
 } from '@despawn/protocol';
+import type { RelayCheckpoint, SessionTimer, ShopCheckpoint } from './checkpoint.js';
 import type {
   BlobResult,
   BlobStore,
@@ -87,6 +90,15 @@ function safeEqualB64(a: string, b: string | null): boolean {
   return diff === 0;
 }
 
+async function ownerVerifier(token: string): Promise<string> {
+  const bytes = new Uint8Array(base64urlDecode(token));
+  try {
+    return base64urlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 interface ShopConn {
   readonly reqId: string;
   readonly socket: RelaySocket;
@@ -106,33 +118,46 @@ interface ReleaseFields {
 class Session {
   model: SessionModel;
   readonly rules: Rules;
-  readonly ownerToken: string;
+  readonly ownerVerifier: string;
   readonly blobBytes: number;
   ownerSocket: RelaySocket | null = null;
   readonly shops = new Map<string, ShopConn>();
-  private readonly timers = new Map<string, { handle: TimerHandle; deadline: number }>();
+  private readonly timers = new Map<SessionTimer, { handle: TimerHandle; deadline: number }>();
   private release: ReleaseFields | null = null;
   private blobToken: string | null = null;
-  private blobTokenAt = 0;
-  private blobUsed = false;
+  private expiresBlobTokenAt = 0;
   private lastShopHb = 0;
   private lastOwnerSeen = 0;
-  private destroyedPending: { reason: string; at: number } | null = null;
+  private destroyedPending: { reason: TerminalReason; at: number } | null = null;
   private finished = false;
+  private ownerBadFrames = 0;
+  private uploading = false;
 
   constructor(
     readonly id: string,
     rules: Rules,
-    ownerToken: string,
+    verifier: string,
     blobBytes: number,
     private readonly relay: Relay,
+    saved?: RelayCheckpoint,
   ) {
     this.rules = rules;
-    this.ownerToken = ownerToken;
+    this.ownerVerifier = verifier;
     this.blobBytes = blobBytes;
     const first = createSession(rules);
-    this.model = first.model;
-    this.exec(first.effects);
+    this.model = saved?.model ?? first.model;
+    if (saved === undefined) {
+      this.exec(first.effects);
+    } else {
+      this.ownerBadFrames = saved.ownerBadFrames;
+      this.blobToken = saved.blobToken;
+      this.expiresBlobTokenAt = saved.expiresBlobTokenAt;
+      this.lastShopHb = saved.lastShopHb;
+      this.lastOwnerSeen = saved.lastOwnerSeen;
+      this.destroyedPending = saved.destroyedPending;
+      this.finished = saved.finished;
+      for (const [name, deadline] of saved.deadlines) this.armTimer(name, deadline);
+    }
   }
 
   private get sched(): Scheduler {
@@ -148,20 +173,57 @@ class Session {
     this.exec(t.effects);
   }
 
-  private startTimer(name: string, ms: number, onFire: () => void): void {
-    this.timers.get(name)?.handle.cancel();
-    const handle = this.sched.setTimeout(onFire, ms);
-    this.timers.set(name, { handle, deadline: this.sched.now() + ms });
+  private startTimer(name: SessionTimer, ms: number): void {
+    this.armTimer(name, this.sched.now() + ms);
   }
 
-  private cancelTimer(name: string): void {
+  private armTimer(name: SessionTimer, deadline: number): void {
+    this.timers.get(name)?.handle.cancel();
+    const handle = this.sched.setTimeout(
+      () => {
+        this.timers.delete(name);
+        this.onTimer(name);
+      },
+      Math.max(0, deadline - this.sched.now()),
+    );
+    this.timers.set(name, { handle, deadline });
+  }
+
+  private cancelTimer(name: SessionTimer): void {
     this.timers.get(name)?.handle.cancel();
     this.timers.delete(name);
   }
 
-  private remainingFor(name: string): number | null {
+  private remainingFor(name: SessionTimer): number | null {
     const t = this.timers.get(name);
     return t === undefined ? null : Math.max(0, t.deadline - this.sched.now());
+  }
+
+  private onTimer(name: SessionTimer): void {
+    switch (name) {
+      case 'upload':
+      case 'link':
+      case 'release':
+      case 'live':
+      case 'grace':
+        this.dispatch({ type: 'TIMER', name });
+        return;
+      case 'watchdog':
+        this.checkHeartbeats();
+        return;
+      case 'flush':
+        this.flushDestroyed();
+        return;
+      case 'close':
+        for (const c of this.shops.values()) c.socket.close();
+        this.ownerSocket?.close();
+        this.relay.forget(this.id);
+        return;
+    }
+    const shop = this.shops.get(name.slice(name.indexOf(':') + 1));
+    if (shop !== undefined && (name.startsWith('reject:') || shop.hello === null)) {
+      shop.socket.close();
+    }
   }
 
   /** Remaining time of the timer that matters in the current state. */
@@ -239,7 +301,7 @@ class Session {
       serializeRelayToOwner({
         v: 1,
         t: 'destroyed',
-        reason: d.reason as never,
+        reason: d.reason,
         at: d.at,
         printsDone: this.model.printsDone,
         shopReportedWipe: this.model.shopReportedWipe,
@@ -256,24 +318,15 @@ class Session {
     for (const name of [...this.timers.keys()]) {
       this.cancelTimer(name);
     }
-    const owner = this.ownerSocket;
-    this.startTimer('close', SHOP_CLOSE_DELAY_MS, () => {
-      for (const c of this.shops.values()) {
-        c.socket.close();
-      }
-      owner?.close();
-      this.relay.forget(this.id);
-    });
+    this.startTimer('close', SHOP_CLOSE_DELAY_MS);
   }
 
   private exec(effects: readonly Effect[]): void {
     for (const e of effects) {
       switch (e.type) {
-        case 'START_TIMER': {
-          const name: TimerName = e.name;
-          this.startTimer(name, e.ms, () => this.dispatch({ type: 'TIMER', name }));
+        case 'START_TIMER':
+          this.startTimer(e.name, e.ms);
           break;
-        }
         case 'CANCEL_TIMER':
           this.cancelTimer(e.name);
           break;
@@ -305,7 +358,7 @@ class Session {
             !this.model.shopReportedWipe &&
             (this.shops.get(approved)?.socket.isOpen ?? false);
           if (waitForShop) {
-            this.startTimer('flush', DESTROYED_FLUSH_WAIT_MS, () => this.flushDestroyed());
+            this.startTimer('flush', DESTROYED_FLUSH_WAIT_MS);
           } else {
             this.flushDestroyed();
           }
@@ -349,7 +402,7 @@ class Session {
     if (c === undefined) {
       return;
     }
-    this.sched.setTimeout(() => c.socket.close(), 500);
+    this.startTimer(`reject:${reqId}`, 500);
   }
 
   private releaseTo(reqId: string): void {
@@ -358,8 +411,7 @@ class Session {
       return;
     }
     this.blobToken = base64urlEncode(randomBytes(32));
-    this.blobTokenAt = this.sched.now();
-    this.blobUsed = false;
+    this.expiresBlobTokenAt = this.sched.now() + BLOB_TOKEN_TTL_MS;
     this.lastShopHb = this.sched.now();
     this.lastOwnerSeen = this.sched.now();
     const token = this.blobToken;
@@ -380,26 +432,19 @@ class Session {
         },
       }),
     );
-    this.startWatchdog();
+    this.startTimer('watchdog', HEARTBEAT_INTERVAL_MS / 2);
   }
 
-  private startWatchdog(): void {
-    const tick = (): void => {
-      if (this.model.state !== 'RELEASED' && this.model.state !== 'LIVE') {
-        return;
-      }
-      const now = this.sched.now();
-      if (now - this.lastShopHb > HEARTBEAT_TIMEOUT_MS) {
-        this.dispatch({ type: 'SHOP_LOST' });
-        return;
-      }
-      if (now - this.lastOwnerSeen > HEARTBEAT_TIMEOUT_MS) {
-        this.dispatch({ type: 'OWNER_LOST' });
-        return;
-      }
-      this.startTimer('watchdog', HEARTBEAT_INTERVAL_MS / 2, tick);
-    };
-    this.startTimer('watchdog', HEARTBEAT_INTERVAL_MS / 2, tick);
+  private checkHeartbeats(): void {
+    if (!this.isLive()) return;
+    const now = this.sched.now();
+    if (now - this.lastShopHb > HEARTBEAT_TIMEOUT_MS) {
+      this.dispatch({ type: 'SHOP_LOST' });
+    } else if (now - this.lastOwnerSeen > HEARTBEAT_TIMEOUT_MS) {
+      this.dispatch({ type: 'OWNER_LOST' });
+    } else {
+      this.startTimer('watchdog', HEARTBEAT_INTERVAL_MS / 2);
+    }
   }
 
   ownerAlive(): boolean {
@@ -414,6 +459,7 @@ class Session {
   attachOwner(socket: RelaySocket): SocketHandler {
     this.ownerSocket?.close();
     this.ownerSocket = socket;
+    this.ownerBadFrames = 0;
     this.lastOwnerSeen = this.sched.now();
     socket.send(this.status());
     for (const reqId of this.model.pending) {
@@ -422,7 +468,10 @@ class Session {
         socket.send(m);
       }
     }
-    let bad = 0;
+    return this.ownerHandler(socket);
+  }
+
+  private ownerHandler(socket: RelaySocket): SocketHandler {
     return {
       onMessage: (text) => {
         if (this.ownerSocket !== socket) {
@@ -431,7 +480,7 @@ class Session {
         const r = parseOwnerToRelay(text);
         if (!r.ok) {
           socket.send(serializeRelayToOwner({ v: 1, t: 'error', code: r.code }));
-          if (++bad >= MAX_BAD_FRAMES) {
+          if (++this.ownerBadFrames >= MAX_BAD_FRAMES) {
             socket.close();
           }
           return;
@@ -465,9 +514,7 @@ class Session {
           mac2: m.mac2,
         };
         this.dispatch({ type: 'OWNER_APPROVE', reqId: m.reqId });
-        if (this.model.approvedReqId !== m.reqId) {
-          this.release = null;
-        }
+        this.release = null;
         return;
     }
   }
@@ -482,11 +529,11 @@ class Session {
     const conn: ShopConn = { reqId, socket, meta, hello: null, helloAt: 0, badFrames: 0 };
     this.shops.set(reqId, conn);
     // A connection that never says hello must not linger.
-    this.sched.setTimeout(() => {
-      if (conn.hello === null && socket.isOpen) {
-        socket.close();
-      }
-    }, HELLO_TIMEOUT_MS);
+    this.startTimer(`hello:${reqId}`, HELLO_TIMEOUT_MS);
+    return this.shopHandler(conn);
+  }
+
+  private shopHandler(conn: ShopConn): SocketHandler {
     return {
       onMessage: (text) => this.onShopFrame(conn, text),
       onClose: () => this.onShopClosed(conn),
@@ -510,6 +557,7 @@ class Session {
       }
       conn.hello = m;
       conn.helloAt = this.sched.now();
+      this.cancelTimer(`hello:${conn.reqId}`);
       this.dispatch({ type: 'SHOP_HELLO', reqId: conn.reqId });
       return;
     }
@@ -552,6 +600,8 @@ class Session {
   }
 
   private onShopClosed(conn: ShopConn): void {
+    this.cancelTimer(`hello:${conn.reqId}`);
+    this.cancelTimer(`reject:${conn.reqId}`);
     if (this.model.pending.includes(conn.reqId)) {
       this.dispatch({ type: 'SHOP_REQUEST_DROPPED', reqId: conn.reqId });
     } else if (
@@ -567,39 +617,45 @@ class Session {
 
   // ---- http side ----
 
-  putBlob(token: string, data: Uint8Array): HttpResult {
-    if (!safeEqualB64(token, this.ownerToken)) {
-      return fail('FORBIDDEN');
-    }
-    if (this.model.state !== 'CREATED') {
+  reserveUpload(length: number): HttpResult {
+    if (this.model.state !== 'CREATED' || this.uploading) {
       return fail('WRONG_STATE');
     }
-    if (data.length === 0 || data.length > this.blobBytes) {
+    if (length === 0 || length > this.blobBytes) {
       return fail('TOO_LARGE');
     }
+    this.uploading = true;
     return { status: 204 };
   }
 
-  markUploaded(): void {
+  markUploaded(): boolean {
+    if (this.model.state !== 'CREATED') return false;
     this.dispatch({ type: 'UPLOADED' });
-  }
-
-  takeBlobToken(token: string): boolean {
-    const live = this.model.state === 'RELEASED' || this.model.state === 'LIVE';
-    if (
-      !live ||
-      this.blobUsed ||
-      !safeEqualB64(token, this.blobToken) ||
-      this.sched.now() - this.blobTokenAt > BLOB_TOKEN_TTL_MS
-    ) {
-      return false;
-    }
-    this.blobUsed = true;
     return true;
   }
 
-  authOwner(token: string): boolean {
-    return safeEqualB64(token, this.ownerToken);
+  releaseUpload(): void {
+    this.uploading = false;
+  }
+
+  takeBlobToken(token: string): boolean {
+    if (
+      !this.isLive() ||
+      !safeEqualB64(token, this.blobToken) ||
+      this.sched.now() > this.expiresBlobTokenAt
+    ) {
+      return false;
+    }
+    this.blobToken = null;
+    return true;
+  }
+
+  isLive(): boolean {
+    return this.model.state === 'RELEASED' || this.model.state === 'LIVE';
+  }
+
+  async authOwner(token: string): Promise<boolean> {
+    return isToken32(token) && safeEqualB64(await ownerVerifier(token), this.ownerVerifier);
   }
 
   kill(): void {
@@ -608,6 +664,60 @@ class Session {
 
   isFinished(): boolean {
     return this.finished;
+  }
+
+  checkpoint(socketId: (socket: RelaySocket) => string | undefined): RelayCheckpoint {
+    const shops: ShopCheckpoint[] = [];
+    for (const { socket, ...conn } of this.shops.values()) {
+      const id = socketId(socket);
+      if (id !== undefined) shops.push({ ...conn, socketId: id });
+    }
+    return {
+      v: 1,
+      id: this.id,
+      model: this.model,
+      ownerVerifier: this.ownerVerifier,
+      blobBytes: this.blobBytes,
+      ownerSocketId: this.ownerSocket === null ? null : (socketId(this.ownerSocket) ?? null),
+      ownerBadFrames: this.ownerBadFrames,
+      shops,
+      deadlines: Array.from(this.timers, ([name, { deadline }]) => [name, deadline]),
+      blobToken: this.blobToken,
+      expiresBlobTokenAt: this.expiresBlobTokenAt,
+      lastShopHb: this.lastShopHb,
+      lastOwnerSeen: this.lastOwnerSeen,
+      destroyedPending: this.destroyedPending,
+      finished: this.finished,
+    };
+  }
+
+  reconnect(
+    saved: RelayCheckpoint,
+    sockets: ReadonlyMap<string, RelaySocket>,
+  ): ReadonlyMap<string, SocketHandler> {
+    const handlers = new Map<string, SocketHandler>();
+    if (saved.ownerSocketId !== null) {
+      const socket = sockets.get(saved.ownerSocketId);
+      if (socket !== undefined) {
+        this.ownerSocket = socket;
+        handlers.set(saved.ownerSocketId, this.ownerHandler(socket));
+      }
+    }
+    for (const { socketId, ...fields } of saved.shops) {
+      const socket = sockets.get(socketId);
+      if (socket === undefined) continue;
+      const conn = { ...fields, socket };
+      this.shops.set(conn.reqId, conn);
+      handlers.set(socketId, this.shopHandler(conn));
+    }
+    for (const reqId of this.model.pending) {
+      if (!this.shops.has(reqId)) this.dispatch({ type: 'SHOP_REQUEST_DROPPED', reqId });
+    }
+    const approved = this.model.approvedReqId;
+    if (this.isLive() && (approved === null || !this.shops.has(approved))) {
+      this.dispatch({ type: 'SHOP_LOST' });
+    }
+    return handlers;
   }
 }
 
@@ -647,7 +757,7 @@ export class Relay {
     return this.sessions.get(id) ?? null;
   }
 
-  async createSession(body: unknown): Promise<CreateResult> {
+  async createSession(body: unknown, sessionId?: string): Promise<CreateResult> {
     const parsed = parseCreateSessionRequest(body);
     if (!parsed.ok) {
       return fail('BAD_MESSAGE');
@@ -662,6 +772,10 @@ export class Relay {
     if (req.blobBytes > this.config.maxBlobBytes) {
       return fail('TOO_LARGE');
     }
+    const id = sessionId ?? base64urlEncode(generateSessionId());
+    if (!isSessionId(id)) return fail('BAD_MESSAGE');
+    const ownerToken = base64urlEncode(randomBytes(32));
+    const verifier = await ownerVerifier(ownerToken);
     const now = this.deps.scheduler.now();
     if (now - this.dayStart > 86400000) {
       this.dayStart = now;
@@ -670,12 +784,10 @@ export class Relay {
     if (this.createdToday >= this.config.maxSessionsPerDay) {
       return fail('RATE_LIMITED');
     }
-    if (this.sessions.size >= this.config.maxActiveSessions) {
+    if (this.sessions.size >= this.config.maxActiveSessions || this.sessions.has(id)) {
       return fail('UNAVAILABLE');
     }
     this.createdToday++;
-    const id = base64urlEncode(generateSessionId());
-    const ownerToken = base64urlEncode(randomBytes(32));
     const rules: Rules = {
       linkTtlMs: req.linkTtlMs,
       liveTtlMs: req.liveTtlMs,
@@ -683,7 +795,7 @@ export class Relay {
       destroyAfterPrint: req.destroyAfterPrint,
       graceMs: req.graceMs,
     };
-    this.sessions.set(id, new Session(id, rules, ownerToken, req.blobBytes, this));
+    this.sessions.set(id, new Session(id, rules, verifier, req.blobBytes, this));
     this.log('created', {});
     return {
       status: 201,
@@ -705,13 +817,25 @@ export class Relay {
     if (s === null) {
       return fail('NOT_FOUND');
     }
-    const check = s.putBlob(ownerToken, data);
+    if (!(await s.authOwner(ownerToken))) return fail('FORBIDDEN');
+    const check = s.reserveUpload(data.byteLength);
     if (check.status !== 204) {
       return check;
     }
-    await this.deps.blobs.put(id, data);
-    s.markUploaded();
-    return { status: 204 };
+    try {
+      await this.deps.blobs.put(id, data);
+      if (s.markUploaded()) return { status: 204 };
+      await this.deps.blobs.delete(id);
+      return fail('WRONG_STATE');
+    } finally {
+      s.releaseUpload();
+    }
+  }
+
+  /** Lets hosts reject unauthorized uploads before reading their request bodies. */
+  async authorizedUploadLimit(id: string, ownerToken: string): Promise<number | null> {
+    const session = this.find(id);
+    return session !== null && (await session.authOwner(ownerToken)) ? session.blobBytes : null;
   }
 
   async getBlob(id: string, blobToken: string): Promise<BlobResult> {
@@ -722,24 +846,28 @@ export class Relay {
     const data = await this.deps.blobs.get(id);
     // One-time download: the ciphertext is deleted as soon as it has been handed out.
     await this.deps.blobs.delete(id).catch(() => undefined);
-    return data === null ? { status: 404 } : { status: 200, body: data };
+    return data === null || !s.isLive() ? { status: 404 } : { status: 200, body: data };
   }
 
-  deleteSession(id: string, ownerToken: string): HttpResult {
+  async deleteSession(id: string, ownerToken: string): Promise<HttpResult> {
     const s = this.find(id);
     if (s === null) {
       return fail('NOT_FOUND');
     }
-    if (!s.authOwner(ownerToken)) {
+    if (!(await s.authOwner(ownerToken))) {
       return fail('FORBIDDEN');
     }
     s.kill();
     return { status: 204 };
   }
 
-  attachOwner(id: string, ownerToken: string, socket: RelaySocket): SocketHandler | null {
+  async attachOwner(
+    id: string,
+    ownerToken: string,
+    socket: RelaySocket,
+  ): Promise<SocketHandler | null> {
     const s = this.find(id);
-    if (s === null || s.isFinished() || !s.authOwner(ownerToken)) {
+    if (s === null || !(await s.authOwner(ownerToken)) || s.isFinished() || !socket.isOpen) {
       return null;
     }
     return s.attachOwner(socket);
@@ -748,6 +876,32 @@ export class Relay {
   attachShop(id: string, socket: RelaySocket, meta: ShopMeta): SocketHandler | null {
     const s = this.find(id);
     return s === null ? null : s.attachShop(socket, meta);
+  }
+
+  /** Captures the one session's metadata so a hibernating adapter can restore it. */
+  checkpoint(
+    id: string,
+    socketId: (socket: RelaySocket) => string | undefined,
+  ): RelayCheckpoint | null {
+    return this.find(id)?.checkpoint(socketId) ?? null;
+  }
+
+  /** Restores the recorded deadlines and resumes already-authenticated sockets. */
+  restore(
+    saved: RelayCheckpoint,
+    sockets: ReadonlyMap<string, RelaySocket>,
+  ): ReadonlyMap<string, SocketHandler> {
+    if (saved.v !== 1 || this.sessions.has(saved.id)) throw new Error('Invalid relay checkpoint');
+    const session = new Session(
+      saved.id,
+      saved.model.rules,
+      saved.ownerVerifier,
+      saved.blobBytes,
+      this,
+      saved,
+    );
+    this.sessions.set(saved.id, session);
+    return session.reconnect(saved, sockets);
   }
 
   /** Terminates every session (graceful shutdown). */

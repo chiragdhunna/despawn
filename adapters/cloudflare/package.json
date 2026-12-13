@@ -9,9 +9,24 @@
     }
   },
   "scripts": {
+    "build": "node build.mjs",
+    "dev": "wrangler dev --local",
+    "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "clean": "node -e \"const fs = require('fs'); ['dist', 'build', 'coverage'].forEach(d => fs.rmSync(d, { recursive: true, force: true }));\""
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@despawn/crypto": "workspace:*",
+    "@despawn/protocol": "workspace:*",
+    "@despawn/server-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20260426.1",
+    "@despawn/owner": "workspace:*",
+    "@despawn/viewer": "workspace:*",
+    "esbuild": "^0.28.2",
+    "wrangler": "4.86.0"
+  }
 }
