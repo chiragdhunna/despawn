@@ -73,6 +73,8 @@ All adapters run inside a Web Worker with no network access. Pages are rendered 
 
 Renderer names are **candidates to validate in Phase 0**. Check current versions and licenses before adopting.
 
+The owner app also prints UTF-8 text using fixed-width pages. It aligns consistently delimited CSV and TSV columns, and prints Markdown, JSON, and code as literal source text. These inputs are read on-device in a worker with a 1 MiB input limit and the same 50-page limit as PDFs. AVIF and HEIC/HEIF use the browser's own decoder. HEIC/HEIF requires a compatible browser, such as Safari 17 or later. [Safari 17 image support](https://developer.apple.com/documentation/safari-release-notes/safari-17-release-notes)
+
 ### Documents
 
 | Format | Renderer (candidate) | Level | Phase | Notes |

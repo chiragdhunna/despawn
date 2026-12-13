@@ -1,7 +1,39 @@
-export type FileType = 'pdf' | 'png' | 'jpeg' | 'gif' | 'webp' | 'bmp' | 'svg' | 'unknown';
+export type FileType =
+  | 'pdf'
+  | 'png'
+  | 'jpeg'
+  | 'gif'
+  | 'webp'
+  | 'bmp'
+  | 'svg'
+  | 'avif'
+  | 'heic'
+  | 'heif'
+  | 'text'
+  | 'unknown';
 
 function starts(b: Uint8Array, sig: readonly number[], at = 0): boolean {
   return sig.every((v, i) => b[at + i] === v);
+}
+
+function stillImageBrand(head: Uint8Array): 'avif' | 'heic' | 'heif' | null {
+  if (head.length < 16 || !starts(head, [0x66, 0x74, 0x79, 0x70], 4)) return null;
+  const size = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(0);
+  if (size < 16) return null;
+  const word = (offset: number) => String.fromCharCode(...head.subarray(offset, offset + 4));
+  const brands = new Set([word(8)]);
+  for (let offset = 16; offset + 4 <= Math.min(size, head.length); offset += 4) {
+    brands.add(word(offset));
+  }
+  if (brands.has('avif') || brands.has('avis')) return 'avif';
+  if (
+    ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'].some((brand) =>
+      brands.has(brand),
+    )
+  ) {
+    return 'heic';
+  }
+  return brands.has('mif1') || brands.has('msf1') ? 'heif' : null;
 }
 
 /** Detects the type from file contents, never from the file name. */
@@ -13,6 +45,8 @@ export function sniff(head: Uint8Array): FileType {
   if (starts(head, [0x52, 0x49, 0x46, 0x46]) && starts(head, [0x57, 0x45, 0x42, 0x50], 8))
     return 'webp';
   if (starts(head, [0x42, 0x4d])) return 'bmp';
+  const still = stillImageBrand(head);
+  if (still !== null) return still;
   const text = new TextDecoder('utf-8').decode(head.subarray(0, 512)).trimStart().toLowerCase();
   if (text.indexOf('<svg') === 0 || (text.indexOf('<?xml') === 0 && text.indexOf('<svg') > 0))
     return 'svg';

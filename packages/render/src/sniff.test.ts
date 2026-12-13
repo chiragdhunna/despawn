@@ -21,6 +21,13 @@ describe('sniff', () => {
     expect(sniff(text('RIFF....WAVE'))).toBe('unknown');
     expect(sniff(new Uint8Array(0))).toBe('unknown');
   });
+  it('distinguishes native image brands from video and reads compatible brands', () => {
+    const ftyp = (textValue: string) => b(0, 0, 0, 24, ...text(textValue));
+    expect(sniff(ftyp('ftypmif1....avif'))).toBe('avif');
+    expect(sniff(ftyp('ftypmif1....heic'))).toBe('heic');
+    expect(sniff(ftyp('ftypmif1....mif1'))).toBe('heif');
+    expect(sniff(ftyp('ftypmp42....isom'))).toBe('unknown');
+  });
   it('accepts a PDF with leading junk like most readers do', () => {
     expect(sniffLoose(text('\n\n  junk %PDF-1.4'))).toBe('pdf');
     expect(sniffLoose(text('hello'))).toBe('unknown');

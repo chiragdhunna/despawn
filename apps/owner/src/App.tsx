@@ -204,15 +204,20 @@ function ImportScreen(props: {
     if (ask === true) return;
     let cancelled = false;
     (async () => {
+      let source: Source | null = null;
       try {
-        const source = await openSource(file, password === undefined ? {} : { password });
+        source = await openSource(file, password === undefined ? {} : { password });
         if (cancelled) {
           source.destroy();
           return;
         }
         const first = await source.renderPage(0, 40);
         const landscape = first.width > first.height;
-        first.canvas.width = 0;
+        first.canvas.width = first.canvas.height = 0;
+        if (cancelled) {
+          source.destroy();
+          return;
+        }
         props.onDone({
           source,
           ref: makeRef(),
@@ -220,6 +225,7 @@ function ImportScreen(props: {
           options: defaultOptions(source.pageCount, landscape, props.settings.defaultPurpose),
         });
       } catch (e) {
+        source?.destroy();
         if (cancelled) return;
         if (
           e instanceof RenderError &&
@@ -273,6 +279,7 @@ function ImportError({ code, onBack }: { code: RenderErrorCode; onBack: () => vo
   const msg: Record<RenderErrorCode, Key> = {
     UNSUPPORTED: 'import.unsupported',
     TOO_LARGE: 'import.tooLarge',
+    TEXT_TOO_LARGE: 'import.textTooLarge',
     TOO_MANY_PAGES: 'import.tooManyPages',
     CORRUPT: 'import.corrupt',
     PASSWORD_REQUIRED: 'import.corrupt',

@@ -1,10 +1,12 @@
 import { sniffLoose, type FileType } from './sniff.js';
+import { readText, TEXT_COLUMNS, TEXT_LINES_PER_PAGE, type TextLayout } from './text-layout.js';
 
 export type RenderErrorCode =
   | 'UNSUPPORTED'
   | 'PASSWORD_REQUIRED'
   | 'PASSWORD_INCORRECT'
   | 'TOO_LARGE'
+  | 'TEXT_TOO_LARGE'
   | 'TOO_MANY_PAGES'
   | 'CORRUPT';
 
@@ -27,7 +29,7 @@ export interface RenderedPage {
 export interface Source {
   readonly type: FileType;
   readonly pageCount: number;
-  /** dpi only affects PDFs; images render at their natural size (capped). */
+  /** Images render at natural size within limits. PDFs and text honor the requested DPI. */
   renderPage(index: number, dpi?: number): Promise<RenderedPage>;
   destroy(): void;
 }
@@ -36,6 +38,8 @@ export const MAX_FILE_BYTES = 60 * 1024 * 1024;
 export const MAX_SOURCE_PAGES = 50;
 const MAX_SIDE = 6000;
 const MAX_AREA = 24_000_000;
+const MAX_TEXT_BYTES = 1024 * 1024;
+const TEXT_TIMEOUT_MS = 60_000;
 
 function canvasOf(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -52,27 +56,101 @@ function fitSize(w: number, h: number): { w: number; h: number } {
 async function openImage(file: Blob, type: FileType): Promise<Source> {
   const mime = type === 'svg' ? 'image/svg+xml' : `image/${type}`;
   const typed = new Blob([file], { type: mime });
-  let bitmap: ImageBitmap;
+  let decoded: { image: CanvasImageSource; width: number; height: number; destroy: () => void };
   try {
-    bitmap = await createImageBitmap(typed);
+    const bitmap = await createImageBitmap(typed);
+    decoded = {
+      image: bitmap,
+      width: bitmap.width,
+      height: bitmap.height,
+      destroy: () => bitmap.close(),
+    };
   } catch {
-    throw new RenderError('CORRUPT');
+    if (type !== 'heic' && type !== 'heif') throw new RenderError('CORRUPT');
+    const image = new Image();
+    const url = URL.createObjectURL(typed);
+    try {
+      image.src = url;
+      await image.decode();
+      decoded = {
+        image,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        destroy: () => image.removeAttribute('src'),
+      };
+    } catch {
+      throw new RenderError('UNSUPPORTED');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
   return {
     type,
     pageCount: 1,
     renderPage: () => {
-      const size = fitSize(bitmap.width, bitmap.height);
+      const size = fitSize(decoded.width, decoded.height);
       const c = canvasOf(size.w, size.h);
       const ctx = c.getContext('2d');
       if (ctx === null) {
         return Promise.reject(new RenderError('CORRUPT'));
       }
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(bitmap, 0, 0, size.w, size.h);
+      ctx.drawImage(decoded.image, 0, 0, size.w, size.h);
       return Promise.resolve({ canvas: c, width: size.w, height: size.h });
     },
-    destroy: () => bitmap.close(),
+    destroy: decoded.destroy,
+  };
+}
+
+async function openText(file: Blob, dpi: number): Promise<Source> {
+  if (file.size > MAX_TEXT_BYTES) throw new RenderError('TEXT_TOO_LARGE');
+  const bytes = await file.arrayBuffer();
+  const worker = new Worker(new URL('./text.worker.ts', import.meta.url), { type: 'module' });
+  const result = await new Promise<TextLayout>((resolve, reject) => {
+    const fail = (): void => {
+      clearTimeout(timer);
+      worker.terminate();
+      reject(new RenderError('CORRUPT'));
+    };
+    const timer = setTimeout(fail, TEXT_TIMEOUT_MS);
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = (event: MessageEvent<TextLayout>) => {
+      clearTimeout(timer);
+      worker.terminate();
+      resolve(event.data);
+    };
+    worker.postMessage({ bytes, maxPages: MAX_SOURCE_PAGES }, [bytes]);
+  });
+  if (result.type !== 'pages') {
+    throw new RenderError(result.type === 'too-many-pages' ? 'TOO_MANY_PAGES' : 'UNSUPPORTED');
+  }
+  const pages = result.pages;
+  return {
+    type: 'text',
+    pageCount: pages.length,
+    renderPage: async (index, override) => {
+      const lines = pages[index];
+      if (lines === undefined) throw new RenderError('CORRUPT');
+      const scale = (override ?? dpi) / 72;
+      const size = fitSize(595.28 * scale, 841.89 * scale);
+      const canvas = canvasOf(size.w, size.h);
+      const context = canvas.getContext('2d');
+      if (context === null) throw new RenderError('CORRUPT');
+      const margin = Math.round(size.w * 0.07);
+      const width = size.w - 2 * margin;
+      const step = (size.h - 2 * margin) / TEXT_LINES_PER_PAGE;
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, size.w, size.h);
+      context.fillStyle = '#000';
+      context.font = `${Math.max(1, Math.floor(width / (TEXT_COLUMNS * 0.61)))}px monospace`;
+      context.textBaseline = 'top';
+      lines.forEach((line, i) => context.fillText(line, margin, margin + step * i, width));
+      return { canvas, width: size.w, height: size.h };
+    },
+    destroy: () => {
+      pages.length = 0;
+    },
   };
 }
 
@@ -94,9 +172,9 @@ async function openPdf(file: Blob, dpi: number, password?: string): Promise<Sour
   try {
     doc = await task.promise;
   } catch (e) {
-    const name = (e as { name?: string }).name;
-    const code = (e as { code?: number }).code;
-    if (name === 'PasswordException') {
+    await task.destroy().catch(() => undefined);
+    if (typeof e === 'object' && e !== null && 'name' in e && e.name === 'PasswordException') {
+      const code = 'code' in e ? e.code : undefined;
       throw new RenderError(code === 2 ? 'PASSWORD_INCORRECT' : 'PASSWORD_REQUIRED');
     }
     throw new RenderError('CORRUPT');
@@ -140,7 +218,9 @@ export async function openSource(
   const head = new Uint8Array(await file.slice(0, 1100).arrayBuffer());
   const type = sniffLoose(head);
   if (type === 'unknown') {
-    throw new RenderError('UNSUPPORTED');
+    const text = readText(head, head.byteLength < file.size);
+    if (text === null || text.trim() === '') throw new RenderError('UNSUPPORTED');
+    return openText(file, opts.dpi ?? 200);
   }
   if (type === 'pdf') {
     return openPdf(file, opts.dpi ?? 200, opts.password);

@@ -22,6 +22,7 @@ const en = {
   'import.unsupportedHelp':
     'Open the file in any app on your phone, choose Print, then Save as PDF, and pick that PDF here.',
   'import.tooLarge': 'This file is too large. The limit is 60 MB.',
+  'import.textTooLarge': 'This text file is too large. Split it into files under 1 MB.',
   'import.tooManyPages': 'This file has more than 50 pages. Split it first.',
   'import.corrupt': "This file looks damaged and can't be opened.",
   'import.another': 'Choose another file',
@@ -203,6 +204,7 @@ const hi: Record<Key, string> = {
   'import.unsupportedHelp':
     'फ़ाइल को फ़ोन के किसी भी ऐप में खोलें, Print चुनें, फिर Save as PDF करें, और वह PDF यहाँ चुनें।',
   'import.tooLarge': 'यह फ़ाइल बहुत बड़ी है। सीमा 60 MB है।',
+  'import.textTooLarge': 'यह टेक्स्ट फ़ाइल बहुत बड़ी है। इसे 1 MB से छोटी फ़ाइलों में बाँटें।',
   'import.tooManyPages': 'इस फ़ाइल में 50 से ज़्यादा पेज हैं। पहले इसे बाँटें।',
   'import.corrupt': 'यह फ़ाइल खराब लगती है और खुल नहीं सकती।',
   'import.another': 'दूसरी फ़ाइल चुनें',

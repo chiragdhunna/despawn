@@ -19,14 +19,14 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 
 ## Implemented features (v0.1)
 
-PDF, PNG, JPEG, GIF, WebP, BMP and SVG import (type from file contents). Layouts: full page, fit, ID card at actual size (with automatic margin trimming and crop marks). Paper A4, A5, Letter, portrait or landscape. Colour, grey, black and white. Purpose-bound watermark and the self-attested stamp with a reference code. Page selection, reordering, and per-page masks. Solid black replaces the covered pixels. Blur is for obscuring details where reliable removal is unnecessary. Rules: link validity, visible time, number of prints, destroy after print. Link and QR code. Live approval with a matching 4-digit code and hold-to-confirm. Live countdown and **Destroy now**. Local receipts. English and Hindi (Hindi needs native review). Dark and Paper themes. Installable PWA with an offline app shell. Screen wake lock during a session.
+PDF, PNG, JPEG, GIF, WebP, BMP, SVG, AVIF and UTF-8 text import (type from file contents). HEIC/HEIF uses a compatible browser's native decoder. Text and delimited tables are paginated on the owner's device. Layouts: full page, fit, ID card at actual size (with automatic margin trimming and crop marks). Paper A4, A5, Letter, portrait or landscape. Colour, grey, black and white. Purpose-bound watermark and the self-attested stamp with a reference code. Page selection, reordering, and per-page masks. Solid black replaces the covered pixels. Blur is for obscuring details where reliable removal is unnecessary. Rules: link validity, visible time, number of prints, destroy after print. Link and QR code. Live approval with a matching 4-digit code and hold-to-confirm. Live countdown and **Destroy now**. Local receipts. English and Hindi (Hindi needs native review). Dark and Paper themes. Installable PWA with an offline app shell. Screen wake lock during a session.
 
 ## Not implemented yet
 
 | Item | Requirement |
 |---|---|
 | Automatic ID-number masking | PRP-09 |
-| HEIC, TIFF, Office, text, archives, video and other formats | ING-05 to ING-09 |
+| TIFF, Office, archives, video and other specialist formats | ING-05, ING-07 to ING-09 |
 | Web Push for approval requests | APR-05 |
 | Android share target (the file picker works) | ING-01 |
 | Community AWS adapter | HOST-03 |
@@ -40,7 +40,7 @@ The optional public verification QR and revocation service are outside the curre
 - Real printers, real shop PCs and the browser print dialog. The print tests generate PDFs through Chromium CDP with print media and a paper-sized viewport. PyMuPDF checks the sheet count, dimensions, raster and absence of browser header/footer text. Install the pinned test dependency with `python -m pip install -r e2e/requirements.txt` before running `pnpm e2e` locally.
 - Chrome 109 on Windows 7. The viewer bundle is verified to be valid ES2018 and uses no newer APIs, but it has not been run on that browser.
 - Firefox, Safari, iOS, and real phones. The print matrix ran in Chromium on Windows. Phone-direct output was checked in Chromium with a mobile viewport, with Android and iOS printer discovery and physical output still unverified.
-- Password-protected PDFs (the prompt exists, the path has no automated test).
+- Native HEIC/HEIF decoding on Safari and iOS. The signatures are tested in unit tests.
 - The Docker image and compose file (no Docker was available when they were written).
 - GitHub Actions now includes the Chromium suite and viewer bundle guard. The CI run on GitHub is verified separately from local tests.
 - Live Cloudflare deployment and accounting under production load. Local R2 and Durable Objects run without a Cloudflare account.
