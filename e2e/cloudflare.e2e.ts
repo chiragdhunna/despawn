@@ -20,6 +20,15 @@ let browser: Browser;
 let base: string;
 const built = (file: string) =>
   fileURLToPath(new URL(`../adapters/cloudflare/dist/${file}`, import.meta.url));
+const creationBody = JSON.stringify({
+  linkTtlMs: 300000,
+  liveTtlMs: 120000,
+  printLimit: 1,
+  destroyAfterPrint: true,
+  graceMs: 10000,
+  blobBytes: 12,
+  verifyEnabled: false,
+});
 
 function options() {
   return {
@@ -27,6 +36,7 @@ function options() {
     modulesRoot: built(''),
     scriptPath: built('worker.mjs'),
     compatibilityDate: '2026-04-07',
+    bindings: { REQUIRE_CREATION_CHALLENGE: 'true' },
     durableObjects: {
       SESSIONS: { className: 'SessionObject', useSQLite: true },
       ADMISSION: { className: 'Admission', useSQLite: true },
@@ -51,6 +61,7 @@ it('restores an armed session and its ciphertext cleanup after a local runtime r
   const directory = await mkdtemp(path.join(tmpdir(), 'despawn-worker-test-'));
   const persistent = {
     ...options(),
+    bindings: { REQUIRE_CREATION_CHALLENGE: 'false' },
     durableObjectsPersist: path.join(directory, 'sessions'),
     r2Persist: path.join(directory, 'bundles'),
   };
@@ -60,15 +71,7 @@ it('restores an armed session and its ciphertext cleanup after a local runtime r
     const response = await local.dispatchFetch(address, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        linkTtlMs: 300000,
-        liveTtlMs: 120000,
-        printLimit: 1,
-        destroyAfterPrint: true,
-        graceMs: 10000,
-        blobBytes: 12,
-        verifyEnabled: false,
-      }),
+      body: creationBody,
     });
     expect(response.status).toBe(201);
     const { sessionId, ownerToken } = (await response.json()) as {
@@ -104,6 +107,8 @@ afterAll(async () => {
 });
 
 it('approves a shop and deletes its downloaded ciphertext using Workers, Durable Objects and R2', async () => {
+  const denied = await fetch(`${base}/v1/sessions`, { method: 'POST', body: creationBody });
+  expect(denied.status).toBe(403);
   const [o, s] = await Promise.all([newPages(browser), newPages(browser)]);
   try {
     const ownerErrors = await watch(o.page);

@@ -243,12 +243,13 @@ Honest limit: JavaScript cannot guarantee memory scrubbing. Garbage collection a
 - **Session hub.** One logical coordinator per session. Holds the state machine, timers, the two sockets and heartbeat logic. Platform mapping: a Durable Object (SQLite-backed, WebSocket Hibernation API, alarms for timers) on Cloudflare; an in-process object with timers and optional SQLite recovery on Node; a Lambda set with DynamoDB on AWS.
 - **Blob store.** Key `blob/<sessionId>`. Written once, downloadable once with a one-time token issued at approval, deleted on download completion or terminal state. A bucket lifecycle rule (24 h) is the backstop, never the primary mechanism.
 - **Verify store.** `verify/<verifyId>` to `{status, purposeLabel, issuedAt, expiresAt}`. The ID is independent of the session ID so the two cannot be linked.
-- **Abuse layer.** Challenge on `POST /sessions` (Turnstile or proof-of-work for self-hosters), per-IP-hash rate limits, `MAX_BLOB_BYTES`, `MAX_LINK_TTL`, `MAX_SESSIONS_PER_DAY`.
+- **Abuse layer.** The Node and Cloudflare entry points require an in-memory proof-of-work challenge on session creation by default. Per-IP-hash rate limits, `MAX_BLOB_BYTES`, `MAX_LINK_TTL`, and `MAX_SESSIONS_PER_DAY` remain in effect.
 
 ### 8.2 HTTP API
 
 | Method and path | Caller | Purpose |
 |---|---|---|
+| `GET /v1/challenge` | Owner | Fetch a short-lived session creation challenge when enabled |
 | `POST /v1/sessions` | Owner | Create session. Returns `sessionId`, `ownerToken`, limits |
 | `PUT /v1/sessions/:id/blob` | Owner (bearer) | Upload ciphertext, size-checked, single write |
 | `GET /v1/sessions/:id/blob?t=` | Shop | One-time ciphertext download after approval |

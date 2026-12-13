@@ -11,6 +11,7 @@ export interface Env {
   readonly MAX_ACTIVE_SESSIONS?: string;
   readonly CREATES_PER_MINUTE_PER_IP?: string;
   readonly MAX_SOCKETS_PER_IP?: string;
+  readonly REQUIRE_CREATION_CHALLENGE?: string;
 }
 
 export const SOCKET_PROTOCOL = 'despawn.v1';

@@ -47,6 +47,16 @@ export {
 
 export { ProtocolError, type ParseResult } from './errors.js';
 
+export {
+  CREATION_CHALLENGE_PATH,
+  CREATION_CHALLENGE_DIFFICULTY,
+  CREATION_CHALLENGE_MAX_COUNTER,
+  creationProofId,
+  hasCreationWork,
+  parseCreationChallenge,
+  type CreationChallenge,
+} from './creation-challenge.js';
+
 export type {
   Ua,
   ApproxLocation,

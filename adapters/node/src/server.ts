@@ -2,8 +2,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { MAX_FRAME_BYTES, isSessionId, isToken32 } from '@despawn/protocol';
 import {
+  CREATION_CHALLENGE_PATH,
+  MAX_FRAME_BYTES,
+  isSessionId,
+  isToken32,
+  parseCreateSessionRequest,
+} from '@despawn/protocol';
+import {
+  CreationChallenges,
   Relay,
   appCsp,
   privateResponseHeaders,
@@ -29,6 +36,8 @@ export interface ServerOptions {
   /** Trust X-Forwarded-For and CF-IPCountry (only behind a proxy you control). */
   readonly trustProxy?: boolean | undefined;
   readonly config?: Partial<RelayConfig> | undefined;
+  /** Require a same-origin proof of work before allocating a new session. */
+  readonly requireCreationChallenge?: boolean;
   readonly createsPerMinutePerIp?: number | undefined;
   readonly maxSocketsPerIp?: number | undefined;
   readonly logger?: Logger | undefined;
@@ -161,6 +170,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
 
   const sockets = new Map<string, number>();
   const maxSockets = opts.maxSocketsPerIp ?? 40;
+  const challenges = opts.requireCreationChallenge === true ? new CreationChallenges() : null;
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -170,6 +180,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
 
     if (p === '/v1/health') {
       json(res, 200, { ok: true, sessions: relay.stats().sessions });
+      return;
+    }
+    if (p === CREATION_CHALLENGE_PATH) {
+      if (method !== 'GET') json(res, 405, { error: 'BAD_MESSAGE' });
+      else if (challenges === null) respond(res, { status: 204 });
+      else {
+        const challenge = challenges.issue(hashIp(clientIp(req)));
+        if (challenge === null) json(res, 429, { error: 'RATE_LIMITED' });
+        else json(res, 200, challenge);
+      }
       return;
     }
     if (p === '/v1/sessions') {
@@ -192,6 +212,17 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       } catch {
         json(res, 400, { error: 'BAD_MESSAGE' });
         return;
+      }
+      if (challenges !== null) {
+        const request = parseCreateSessionRequest(parsed);
+        if (!request.ok) {
+          json(res, 400, { error: 'BAD_MESSAGE' });
+          return;
+        }
+        if (!(await challenges.verify(hashIp(clientIp(req)), request.msg.challengeToken))) {
+          json(res, 403, { error: 'FORBIDDEN' });
+          return;
+        }
       }
       const r = await relay.createSession(parsed);
       json(res, r.status, r.json);

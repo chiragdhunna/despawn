@@ -1,5 +1,6 @@
 import { base64urlEncode, generateSessionId } from '@despawn/crypto';
 import {
+  CREATION_CHALLENGE_PATH,
   isSessionId,
   parseCreateSessionRequest,
   RELEASE_TIMEOUT_MS,
@@ -51,7 +52,13 @@ async function create(request: Request, env: Env, url: URL): Promise<Response> {
     rules.graceMs +
     60_000;
   const registry = admission(env);
-  const status = await registry.reserveSession(id, clientAddress(request), until);
+  const status = await registry.reserveSession(
+    id,
+    clientAddress(request),
+    until,
+    rules.challengeToken,
+  );
+  if (status === 403) return error(403, 'FORBIDDEN');
   if (status !== 201) return error(status, status === 429 ? 'RATE_LIMITED' : 'UNAVAILABLE');
   let created = false;
   try {
@@ -131,6 +138,12 @@ const worker: ExportedHandler<Env> = {
       const url = new URL(request.url);
       const { method } = request;
       if (method === 'GET' && url.pathname === '/v1/health') return reply(200, { ok: true });
+      if (url.pathname === CREATION_CHALLENGE_PATH) {
+        if (method !== 'GET') return error(405, 'BAD_MESSAGE');
+        if (env.REQUIRE_CREATION_CHALLENGE !== 'true') return reply(204);
+        const challenge = await admission(env).issueChallenge(clientAddress(request));
+        return challenge === null ? error(429, 'RATE_LIMITED') : reply(200, challenge);
+      }
       if (method === 'POST' && url.pathname === '/v1/sessions')
         return await create(request, env, url);
       if (url.pathname.startsWith('/v1/')) {

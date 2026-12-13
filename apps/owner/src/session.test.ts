@@ -98,7 +98,7 @@ function make(): { s: OwnerSession; states: LiveState[] } {
 
 describe('OwnerSession against the real relay', () => {
   it('creates, uploads, verifies the shop, approves, and ends with a receipt', async () => {
-    srv = await startServer();
+    srv = await startServer({ requireCreationChallenge: true });
     const { s } = make();
     await s.start({ pages: [pageBytes()], manifest, rules: RULES });
     await until(() => s.current.phase === 'armed' && s.current.online);

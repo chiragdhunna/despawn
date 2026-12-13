@@ -24,6 +24,7 @@ import {
   type SessionState,
   type TerminalReason,
 } from '@despawn/protocol';
+import { requestCreationProof } from './creation-proof.js';
 
 /** True when the browser allows the encryption this app depends on (HTTPS pages and localhost). */
 export function cryptoAvailable(): boolean {
@@ -100,6 +101,7 @@ export class OwnerSession {
   private reconnects = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private readonly creation = new AbortController();
   private readonly shopPubs = new Map<string, Uint8Array>();
 
   constructor(
@@ -164,6 +166,12 @@ export class OwnerSession {
         this.fail('TOO_LARGE');
         return;
       }
+      const proof = await requestCreationProof(this.baseUrl, this.creation.signal);
+      if (this.disposed) return;
+      if (!proof.ok) {
+        this.fail(proof.code);
+        return;
+      }
       const res = await fetch(`${this.baseUrl}/v1/sessions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -175,6 +183,7 @@ export class OwnerSession {
           graceMs: p.rules.graceMs,
           blobBytes: bound,
           verifyEnabled: false,
+          challengeToken: proof.token,
         }),
       });
       if (!res.ok) {
@@ -194,6 +203,10 @@ export class OwnerSession {
       }
       this.id = created.msg.sessionId;
       this.ownerToken = created.msg.ownerToken;
+      if (this.disposed) {
+        this.cleanupRemote();
+        return;
+      }
       this.sessionIdBytes = base64urlDecode(this.id);
       this.linkSecret = generateLinkSecret();
       this.fileKeyRaw = generateFileKeyBytes();
@@ -215,6 +228,10 @@ export class OwnerSession {
           bundle.byteOffset + bundle.byteLength,
         ) as ArrayBuffer,
       });
+      if (this.disposed) {
+        this.cleanupRemote();
+        return;
+      }
       if (put.status !== 204) {
         this.fail('UPLOAD_FAILED');
         return;
@@ -225,11 +242,17 @@ export class OwnerSession {
       });
       this.connect();
     } catch (e) {
+      if (this.disposed) {
+        this.cleanupRemote();
+        return;
+      }
       this.fail(
         e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
           ? 'NETWORK'
           : 'INTERNAL',
       );
+    } finally {
+      p.pages.forEach((page) => page.fill(0));
     }
   }
 
@@ -430,6 +453,7 @@ export class OwnerSession {
 
   dispose(): void {
     this.disposed = true;
+    this.creation.abort();
     this.zeroKey();
     this.stopTimers();
     this.ws?.close();

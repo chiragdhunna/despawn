@@ -111,6 +111,7 @@ The architecture table calls the wrapped key `wrappedK`. In the wire protocol, a
 
 | Endpoint | Request | Response |
 |---|---|---|
+| `GET /v1/challenge` | none | `200` JSON creation challenge, `204` when disabled, or `429` when issuance is at capacity |
 | `POST /v1/sessions` | JSON `CreateSessionRequest` | `201` JSON `CreateSessionResponse` |
 | `PUT /v1/sessions/:id/blob` | raw bytes, `Content-Length` at most `MAX_BLOB_BYTES` | `204` |
 | `GET /v1/sessions/:id/blob?t=<Token32>` | none | `200` raw bytes |
@@ -119,6 +120,8 @@ The architecture table calls the wrapped key `wrappedK`. In the wire protocol, a
 | any error | none | JSON `ErrorResponse` |
 
 **`CreateSessionRequest`:** `linkTtlMs`, `liveTtlMs`, `printLimit`, `destroyAfterPrint: boolean`, `graceMs`, `blobBytes`: integer 1 to `MAX_BLOB_BYTES`, `verifyEnabled: boolean`, and optional `challengeToken`: string, 1 to 2048 characters, no control characters.
+
+When proof of work is enabled, `GET /v1/challenge` returns `{ id: SessionId, difficulty: 12 }`. The `id` is a fresh 16-byte public challenge encoded as unpadded base64url. `challengeToken` is that ID, a period and a decimal counter from 0 to 65535 without leading zeroes. SHA-256 over the UTF-8 token must start with 12 zero bits. The relay accepts a candidate once from the same client address within 30 seconds of issuance. Missing, invalid, reused or expired proofs result in `403 FORBIDDEN`. These responses use `Cache-Control: no-store`.
 
 **`CreateSessionResponse`:** `sessionId: SessionId`, `ownerToken: Token32`, `limits: ServerLimits`.
 

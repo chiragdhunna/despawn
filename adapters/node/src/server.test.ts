@@ -18,6 +18,7 @@ import {
   verifyReleaseMac,
   wrapFileKey,
 } from '@despawn/crypto';
+import { parseCreationChallenge } from '@despawn/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { FileBlobStore, safeResolve, startServer, type RunningServer } from './index.js';
@@ -127,6 +128,20 @@ async function upload(id: string, token: string, fileKey: Uint8Array): Promise<v
 function wsUrl(id: string, role: string): string {
   return `${srv.url.replace('http', 'ws')}/v1/sessions/${id}/${role}`;
 }
+
+it('requires the configured creation challenge before allocating a session', async () => {
+  srv = await startServer({ requireCreationChallenge: true });
+  const challenge = await fetch(`${srv.url}/v1/challenge`);
+  expect(challenge.status).toBe(200);
+  expect(challenge.headers.get('cache-control')).toContain('no-store');
+  expect(parseCreationChallenge(await challenge.json())).not.toBeNull();
+  const createWithoutProof = await fetch(`${srv.url}/v1/sessions`, {
+    method: 'POST',
+    body: JSON.stringify(BODY),
+  });
+  expect(createWithoutProof.status).toBe(403);
+  expect(await srv.inspect()).toEqual({ sessions: 0, blobs: 0 });
+});
 
 describe('complete session over real HTTP and WebSocket', () => {
   it('runs end to end with ciphertext on disk and leaves nothing behind', async () => {
@@ -299,17 +314,15 @@ describe('http surface', () => {
     await expect(new Conn(wsUrl(id, 'owner'), ['despawn.v1']).opened()).rejects.toThrow(
       'status 401',
     );
-    await expect(
-      new Conn(wsUrl(id, 'owner'), [
-        'despawn.v1',
-        `token.${base64urlEncode(new Uint8Array(32))}`,
-      ]).opened(),
-    )
-      .resolves.toBeUndefined()
-      .catch(() => undefined);
-    await expect(new Conn(wsUrl('AAAAAAAAAAAAAAAAAAAAAA', 'shop'), ['despawn.v1']).opened())
-      .resolves.toBeUndefined()
-      .catch(() => undefined);
+    const invalidOwner = new Conn(wsUrl(id, 'owner'), [
+      'despawn.v1',
+      `token.${base64urlEncode(new Uint8Array(32))}`,
+    ]);
+    await invalidOwner.opened();
+    expect(await invalidOwner.closed()).toBe(1008);
+    const unknownShop = new Conn(wsUrl('AAAAAAAAAAAAAAAAAAAAAA', 'shop'), ['despawn.v1']);
+    await unknownShop.opened();
+    expect(await unknownShop.closed()).toBe(1008);
     await expect(new Conn(wsUrl(id, 'admin'), ['despawn.v1']).opened()).rejects.toThrow(
       'status 404',
     );

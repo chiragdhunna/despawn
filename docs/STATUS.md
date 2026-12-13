@@ -13,6 +13,7 @@ Last updated with the v0.1 candidate build. This page is meant to be honest: it 
 | Relay core (`packages/server-core`) | Done | 31 tests with real crypto and a manual clock: tokens, single approval, two shops, heartbeats, timeouts, kill, caps |
 | Node server (`adapters/node`) | Done | Real HTTP and WebSocket tests, path traversal, headers and CSP, limits, startup purge |
 | Cloudflare adapter (`adapters/cloudflare`) | Tested locally | Chromium approval and document wipe against local Workers, SQLite Durable Objects, and R2. The release package also passes the Wrangler dry run. |
+| Creation abuse controls | Done | In-memory proof of work enabled by default in both entry points. Tests cover client binding, expiry, replay, issuance bounds, and session creation through the owner app. |
 | Shop viewer (`apps/viewer`) | Done | Chromium covers handshake, decrypt, black placeholder, blank ordinary print, button print, wipe, and no browser residue. Bundle guard covers ES2018, storage, inline code, and remote URLs. |
 | Owner app (`apps/owner`) | Done for v0.1 scope | Chromium covers PDF and PNG import, layout, page ordering, solid masking on the final raster, live approval, receipt, and direct print with relay requests blocked in a mobile viewport. |
 | End to end | Chromium | Full flow, two browsers, deny, owner kill, connection loss, ID card sheets, malformed links, insecure origins, and 72 print combinations |
@@ -30,7 +31,6 @@ PDF, PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, classic multi-page TIFF, and UTF-8 te
 | Web Push for approval requests | APR-05 |
 | Android share target (the file picker works) | ING-01 |
 | Community AWS adapter | HOST-03 |
-| Turnstile or proof-of-work on session creation (the hook `verifyChallenge` exists) | SEC-07 |
 | Reproducible builds, independent security review | SEC-05, SEC-09 |
 
 The optional public verification QR and revocation service are outside the current plan. Shop links and their sharing QR codes still use short-lived live approval.

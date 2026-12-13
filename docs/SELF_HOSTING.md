@@ -49,8 +49,11 @@ In Prepare, choose **Print from my phone** when the phone can connect directly t
 | `MAX_BLOB_BYTES` | `26214400` | Largest upload (25 MiB) |
 | `MAX_SESSIONS_PER_DAY` | `10000` | Global daily cap |
 | `MAX_ACTIVE_SESSIONS` | `1000` | Sessions alive at once |
+| `REQUIRE_CREATION_CHALLENGE` | `true` | Require a short, same-origin proof of work before creating a session |
 
 Per-client limits (20 session creations a minute, 40 sockets) are options of `startServer` and can be changed in `adapters/node/src/main.ts`.
+
+The default Node entry point and the supplied Cloudflare configuration enable the challenge without an external service. Set `REQUIRE_CREATION_CHALLENGE=false` on a private relay if you want to skip it. A relay restart invalidates outstanding challenges, and the owner can select **Try again**. The challenge slows simple automated creation. Keep the size, rate and session caps enabled for a public relay.
 
 ## From source
 

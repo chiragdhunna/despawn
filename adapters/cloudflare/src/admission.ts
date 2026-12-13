@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { base64urlEncode, randomBytes } from '@despawn/crypto';
+import { CreationChallenges } from '@despawn/server-core';
 import type { Env } from './platform.js';
 
 const MINUTE = 60_000;
@@ -13,6 +14,7 @@ function limit(value: string | undefined, fallback: number): number {
 /** Applies per-client and global limits across independently scheduled session objects. */
 export class Admission extends DurableObject<Env> {
   private readonly sql = this.ctx.storage.sql;
+  private readonly challenges = new CreationChallenges();
   private salt = '';
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -40,7 +42,24 @@ export class Admission extends DurableObject<Env> {
     return base64urlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
   }
 
-  async reserveSession(id: string, address: string, lifetimeMs: number): Promise<number> {
+  async issueChallenge(address: string) {
+    return this.challenges.issue(await this.hash(address, 'challenge'));
+  }
+
+  async reserveSession(
+    id: string,
+    address: string,
+    lifetimeMs: number,
+    proof?: string,
+  ): Promise<number> {
+    if (this.env.REQUIRE_CREATION_CHALLENGE === 'true') {
+      if (
+        proof === undefined ||
+        !(await this.challenges.verify(await this.hash(address, 'challenge'), proof))
+      ) {
+        return 403;
+      }
+    }
     const now = Date.now();
     const day = Math.floor(now / DAY);
     const ip = await this.hash(address, String(day));

@@ -11,6 +11,7 @@ const server = await startServer({
   viewerDist: env.VIEWER_DIST,
   blobDir: env.BLOB_DIR,
   trustProxy: env.TRUST_PROXY === 'true',
+  requireCreationChallenge: env.REQUIRE_CREATION_CHALLENGE !== 'false',
   config: {
     maxBlobBytes: num(env.MAX_BLOB_BYTES, 26214400),
     maxSessionsPerDay: num(env.MAX_SESSIONS_PER_DAY, 10000),
