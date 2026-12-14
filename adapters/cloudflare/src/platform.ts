@@ -6,7 +6,8 @@ export interface Env {
   readonly ASSETS: Fetcher;
   readonly ADMISSION: DurableObjectNamespace<Admission>;
   readonly SESSIONS: DurableObjectNamespace<SessionObject>;
-  readonly BUNDLES: R2Bucket;
+  readonly BUNDLES?: R2Bucket;
+  readonly BUNDLE_STORAGE?: 'sqlite';
   readonly MAX_SESSIONS_PER_DAY?: string;
   readonly MAX_ACTIVE_SESSIONS?: string;
   readonly CREATES_PER_MINUTE_PER_IP?: string;

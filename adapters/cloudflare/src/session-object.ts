@@ -1,13 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
 import { isSessionId, isToken32, MAX_FRAME_BYTES } from '@despawn/protocol';
 import {
-  DEFAULT_CONFIG,
   Relay,
   type RelayCheckpoint,
   type RelaySocket,
   type SocketHandler,
 } from '@despawn/server-core';
 import { AlarmScheduler } from './alarm-scheduler.js';
+import { r2Bundles, sqliteBundles } from './bundle-storage.js';
 import {
   admission,
   boundedBody,
@@ -58,7 +58,7 @@ class SessionSocket implements RelaySocket {
   }
 }
 
-/** One session with durable metadata, hibernating sockets, and R2 ciphertext. */
+/** One session with durable metadata, hibernating sockets, and private ciphertext storage. */
 export class SessionObject extends DurableObject<Env> {
   private readonly scheduler = new AlarmScheduler();
   private readonly sockets = new Map<WebSocket, SessionSocket>();
@@ -70,28 +70,28 @@ export class SessionObject extends DurableObject<Env> {
   private deletePending = false;
   private deleteFailures = 0;
   private retryDeleteAt = 0;
-  private readonly relay = new Relay({
-    scheduler: this.scheduler,
-    blobs: {
-      put: async (id, bytes) => {
-        await this.env.BUNDLES.put(`blob/${id}`, new Uint8Array(bytes));
-      },
-      get: async (id) => {
-        const object = await this.env.BUNDLES.get(`blob/${id}`);
-        return object === null || object.size > DEFAULT_CONFIG.maxBlobBytes
-          ? null
-          : new Uint8Array(await object.arrayBuffer());
-      },
-      delete: (id) => {
-        const deleting = this.env.BUNDLES.delete(`blob/${id}`);
-        this.cleanups.push(deleting);
-        return deleting;
-      },
-    },
-  });
+  private readonly relay: Relay;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    const blobs =
+      env.BUNDLE_STORAGE === 'sqlite'
+        ? sqliteBundles(ctx.storage)
+        : env.BUNDLES === undefined
+          ? null
+          : r2Bundles(env.BUNDLES);
+    if (blobs === null) throw new Error('Missing bundle storage binding');
+    this.relay = new Relay({
+      scheduler: this.scheduler,
+      blobs: {
+        ...blobs,
+        delete: (id) => {
+          const deleting = blobs.delete(id);
+          this.cleanups.push(deleting);
+          return deleting;
+        },
+      },
+    });
     void ctx.blockConcurrencyWhile(async () => {
       const saved = await this.ctx.storage.get<StoredSession>(STORAGE_KEY);
       if (saved === undefined) return;
@@ -204,7 +204,8 @@ export class SessionObject extends DurableObject<Env> {
       socket instanceof SessionSocket ? socket.id : undefined,
     );
     if (saved === null && !this.deletePending) {
-      await this.ctx.storage.delete(STORAGE_KEY);
+      // Each object owns one session, so deallocate its database after the last cleanup.
+      await this.ctx.storage.deleteAll();
       this.ctx.waitUntil(
         admission(this.env)
           .releaseSession(id)
