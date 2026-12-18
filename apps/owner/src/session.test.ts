@@ -97,6 +97,24 @@ function make(): { s: OwnerSession; states: LiveState[] } {
 }
 
 describe('OwnerSession against the real relay', () => {
+  it('allows switching apps to share, then cancels an approval still being wrapped', async () => {
+    srv = await startServer();
+    const { s } = make();
+    await s.start({ pages: [pageBytes()], manifest, rules: RULES });
+    await until(() => s.current.phase === 'armed' && s.current.online);
+    s.endIfApproved();
+    const shop = new FakeShop();
+    await shop.open(s.current.link!);
+    const req = await until(() => s.current.requests[0]);
+    const result = s.approve(req.reqId);
+    s.endIfApproved();
+    expect(await result).toBe(false);
+    expect(await s.approve(req.reqId)).toBe(false);
+    await until(() => s.current.destroyed);
+    expect(shop.find('released')).toBeUndefined();
+    expect((await srv.inspect()).blobs).toBe(0);
+  });
+
   it('creates, uploads, verifies the shop, approves, and ends with a receipt', async () => {
     srv = await startServer({ requireCreationChallenge: true });
     const { s } = make();

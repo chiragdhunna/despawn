@@ -15,6 +15,7 @@ import {
 } from '@despawn/crypto';
 import {
   HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_TIMEOUT_MS,
   MAX_BLOB_BYTES,
   parseCreateSessionResponse,
   parseRelayToOwner,
@@ -101,6 +102,9 @@ export class OwnerSession {
   private reconnects = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private approving = false;
+  private ending = false;
+  private receiptTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly creation = new AbortController();
   private readonly shopPubs = new Map<string, Uint8Array>();
 
@@ -142,6 +146,10 @@ export class OwnerSession {
   }
 
   private stopTimers(): void {
+    if (this.receiptTimer !== null) {
+      clearTimeout(this.receiptTimer);
+      this.receiptTimer = null;
+    }
     if (this.hb !== null) {
       clearInterval(this.hb);
       this.hb = null;
@@ -267,6 +275,10 @@ export class OwnerSession {
     const ws = new WebSocket(this.wsUrl(), ['despawn.v1', `token.${this.ownerToken}`]);
     this.ws = ws;
     ws.addEventListener('open', () => {
+      if (this.ending || this.disposed) {
+        ws.close();
+        return;
+      }
       this.reconnects = 0;
       this.set({ online: true });
       if (this.hb === null) {
@@ -289,6 +301,11 @@ export class OwnerSession {
       if (this.state.phase === 'ended' || this.state.phase === 'error' || this.disposed) {
         return;
       }
+      if (this.ending) {
+        this.stopTimers();
+        this.set({ phase: 'error', error: 'UNCONFIRMED' });
+        return;
+      }
       if (this.reconnects++ < 60) {
         this.reconnectTimer = setTimeout(() => this.connect(), 1000);
       }
@@ -309,6 +326,7 @@ export class OwnerSession {
       return;
     }
     const m = r.msg;
+    if (this.ending && m.t !== 'destroyed') return;
     switch (m.t) {
       case 'request': {
         try {
@@ -340,7 +358,11 @@ export class OwnerSession {
             sas,
             at: m.at,
           };
-          if (!this.state.requests.some((x) => x.reqId === m.reqId)) {
+          if (
+            !this.ending &&
+            this.state.phase === 'armed' &&
+            !this.state.requests.some((x) => x.reqId === m.reqId)
+          ) {
             this.set({ requests: [...this.state.requests, view] });
           }
         } catch {
@@ -390,9 +412,10 @@ export class OwnerSession {
   async approve(reqId: string): Promise<boolean> {
     const req = this.state.requests.find((x) => x.reqId === reqId);
     const key = this.fileKeyRaw;
-    if (req === undefined || key === null) {
+    if (req === undefined || key === null || this.ending || this.approving || !this.state.online) {
       return false;
     }
+    this.approving = true;
     try {
       // Only requests whose hello MAC verified are in shopPubs.
       const shopPub = this.shopPubs.get(reqId);
@@ -415,6 +438,15 @@ export class OwnerSession {
         nonce: w.nonce,
         wrappedKey: w.wrappedKey,
       });
+      // Hiding the owner tab can cancel a release while WebCrypto is still running.
+      if (
+        this.ending ||
+        this.disposed ||
+        this.fileKeyRaw !== key ||
+        !this.state.online ||
+        !this.state.requests.includes(req)
+      )
+        return false;
       this.send({
         v: 1,
         t: 'approve',
@@ -428,6 +460,8 @@ export class OwnerSession {
       return true;
     } catch {
       return false;
+    } finally {
+      this.approving = false;
     }
   }
 
@@ -436,13 +470,34 @@ export class OwnerSession {
     this.set({ requests: this.state.requests.filter((x) => x.reqId !== reqId) });
   }
 
-  /** Destroys the session. Works even if the socket is down (falls back to HTTP). */
+  /** Allow a trip to the messaging app until the owner starts approving a shop. */
+  endIfApproved(): void {
+    if (this.approving || this.state.approvedAt !== null || this.state.phase === 'live') {
+      void this.kill();
+    }
+  }
+
+  /** Stop proving presence immediately, even when both kill requests fail. */
   async kill(): Promise<void> {
+    if (this.ending || this.disposed || this.state.phase === 'ended') return;
+    this.ending = true;
+    this.zeroKey();
+    this.stopTimers();
+    this.set({ requests: [], link: null });
     this.send({ v: 1, t: 'kill' });
-    if (this.id !== '' && this.state.phase !== 'ended') {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      this.set({ phase: 'error', error: 'UNCONFIRMED' });
+    } else {
+      this.receiptTimer = setTimeout(() => {
+        this.set({ phase: 'error', error: 'UNCONFIRMED' });
+        this.ws?.close();
+      }, HEARTBEAT_TIMEOUT_MS);
+    }
+    if (this.id !== '') {
       try {
         await fetch(`${this.baseUrl}/v1/sessions/${this.id}`, {
           method: 'DELETE',
+          keepalive: true,
           headers: { Authorization: `Bearer ${this.ownerToken}` },
         });
       } catch {

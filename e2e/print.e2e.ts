@@ -64,6 +64,34 @@ async function closePrintDialog(page: Page): Promise<void> {
 }
 
 describe('shop print entry points', () => {
+  it.each([false, true])(
+    'refuses an expired click before a suspended timer runs (retry=%s)',
+    async (retry) => {
+      const { o, s } = await toReady();
+      try {
+        if (retry) {
+          await s.page.getByRole('button', { name: 'Print', exact: true }).click();
+          await closePrintDialog(s.page);
+        }
+        const calls = await s.page.evaluate(() => {
+          const button = document.querySelector<HTMLButtonElement>(
+            '[data-screen=ready] main button, [data-screen=confirm] .secondary',
+          );
+          if (!button) throw new Error('Missing print action');
+          const now = Date.now();
+          Date.now = () => now + 125_000;
+          button.click();
+          return (window as unknown as { __printCalls: number }).__printCalls;
+        });
+        expect(calls).toBe(retry ? 1 : 0);
+        await s.page.waitForSelector('[data-screen=destroyed]');
+        expect(await s.page.locator('#print-root').count()).toBe(0);
+      } finally {
+        await Promise.all([o.ctx.close(), s.ctx.close()]);
+      }
+    },
+  );
+
   it('shows a black placeholder and prints one white sheet through ordinary browser printing', async () => {
     const { o, s } = await toReady();
     const state = await s.page.evaluate(() => {

@@ -48,7 +48,7 @@ export class ViewerSession {
   private limits = { liveTtlMs: 120000, printLimit: 1, destroyAfterPrint: true };
   private printsConfirmed = 0;
   private printStartedSent = false;
-  private remainingMs: number | null = null;
+  private liveDeadline: number | null = null;
   private ownerAlive = true;
   private lastRx = Date.now();
   private hbSeq = 0;
@@ -211,12 +211,29 @@ export class ViewerSession {
     );
     this.timers.push(
       window.setInterval(() => {
-        if (this.phase === 'ready' && this.remainingMs !== null) {
-          this.remainingMs = Math.max(0, this.remainingMs - 250);
-          this.ui.updateLive(this.remainingMs, this.ownerAlive, this.limits.liveTtlMs);
-        }
+        this.refreshLive();
       }, 250),
     );
+  }
+
+  /** A suspended tab may resume with a click ahead of its next timer callback. */
+  private refreshLive(): boolean {
+    if (this.liveDeadline === null || this.phase === 'dead') return false;
+    const now = Date.now();
+    const remaining = this.liveDeadline - now;
+    if (remaining <= 0) {
+      this.wipe('EXPIRED', 'reason.LIVE_TIMEOUT');
+      return false;
+    }
+    if (now - this.lastRx > HEARTBEAT_TIMEOUT_MS || this.ws?.readyState !== WebSocket.OPEN) {
+      this.wipe('OFFLINE', 'reason.OFFLINE');
+      return false;
+    }
+    if (this.phase === 'ready' || this.phase === 'confirm') {
+      this.ui.updateLive(remaining, this.ownerAlive, this.limits.liveTtlMs);
+      this.ui.setPrintEnabled(this.ownerAlive && this.printsConfirmed < this.limits.printLimit);
+    }
+    return this.ownerAlive;
   }
 
   private stopTimers(): void {
@@ -247,12 +264,11 @@ export class ViewerSession {
     switch (m.t) {
       case 'tick':
         this.ownerAlive = m.ownerAlive;
-        if (m.remainingMs !== null && this.phase === 'ready') {
-          this.remainingMs = m.remainingMs;
+        if (m.remainingMs !== null && this.liveDeadline !== null) {
+          // A delayed heartbeat must never extend access or reset the clock on retry.
+          this.liveDeadline = Math.min(this.liveDeadline, Date.now() + m.remainingMs);
         }
-        if (this.phase === 'ready') {
-          this.ui.updateLive(this.remainingMs, this.ownerAlive, this.limits.liveTtlMs);
-        }
+        this.refreshLive();
         return;
       case 'denied':
         if (this.isPostRelease()) this.wipe('ERROR', 'reason.DENIED');
@@ -360,13 +376,13 @@ export class ViewerSession {
         printLimit: m.limits.printLimit,
         destroyAfterPrint: m.limits.destroyAfterPrint,
       };
-      this.remainingMs = m.limits.liveTtlMs;
       await this.ui.buildPrint(
         this.pageUrls,
         bundle.manifest.paper,
         bundle.manifest.orientation === 'landscape',
       );
       if (this.phase !== 'preparing') return;
+      this.liveDeadline = Date.now() + this.limits.liveTtlMs;
       this.phase = 'ready';
       window.addEventListener('afterprint', this.onAfterPrint);
       // The browser prints the address of this page in its header, so do not leave the session in it.
@@ -391,12 +407,12 @@ export class ViewerSession {
   private showReady(): void {
     this.ui.ready({
       paper: this.manifest?.paper ?? 'A4',
-      remainingMs: this.remainingMs,
+      remainingMs: this.liveDeadline === null ? null : Math.max(0, this.liveDeadline - Date.now()),
       canPrint: this.printsConfirmed < this.limits.printLimit,
       destroyAfterPrint: this.limits.destroyAfterPrint,
       onPrint: () => this.print(),
     });
-    this.ui.updateLive(this.remainingMs, this.ownerAlive, this.limits.liveTtlMs);
+    this.refreshLive();
   }
 
   /** Opens the native dialog with the print layer active for this attempt. */
@@ -404,7 +420,8 @@ export class ViewerSession {
     if (
       this.manifest === null ||
       this.printsConfirmed >= this.limits.printLimit ||
-      (this.phase !== 'ready' && this.phase !== 'confirm')
+      (this.phase !== 'ready' && this.phase !== 'confirm') ||
+      !this.refreshLive()
     ) {
       return;
     }
@@ -438,6 +455,7 @@ export class ViewerSession {
       () => this.printedConfirmed(),
       () => this.print(),
     );
+    this.refreshLive();
   }
 
   private printedConfirmed(): void {
@@ -481,7 +499,7 @@ export class ViewerSession {
     this.manifest = null;
     this.kp = null;
     this.chanKey = null;
-    this.remainingMs = null;
+    this.liveDeadline = null;
     this.hideSessionFromUrl();
     this.ui.destroyed(key);
     this.send({ v: 1, t: 'wiped', reason });

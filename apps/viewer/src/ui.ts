@@ -231,10 +231,16 @@ export class Ui {
       const again = el('button', 'btn secondary notch', this.tr('confirm.again'));
       again.type = 'button';
       again.addEventListener('click', onAgain);
+      this.printButton = again;
+      const clock = el('p', 'body muted', this.tr('ready.visible') + ' ');
+      this.liveText = el('span', 'num');
+      clock.appendChild(this.liveText);
+      this.offlineNote = el('p', 'warn', this.tr('ready.ownerOffline'));
+      this.offlineNote.hidden = true;
       const row = el('div', 'row');
       row.appendChild(yes);
       row.appendChild(again);
-      return this.block('confirm.title', undefined, [row]);
+      return this.block('confirm.title', undefined, [row, clock, this.offlineNote]);
     });
   }
 

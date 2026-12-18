@@ -5,7 +5,7 @@ import {
   type PaperSize,
   type StampStyle,
 } from '@despawn/compose';
-import { DEFAULT_RULES, type Rules } from '@despawn/protocol';
+import { DEFAULT_RULES, MIN_LINK_TTL_MS, MIN_GRACE_MS, type Rules } from '@despawn/protocol';
 import { RenderError, openSource, type RenderErrorCode, type Source } from '@despawn/render';
 import {
   createContext,
@@ -60,7 +60,7 @@ type View =
   | { v: 'prepare'; job: Job }
   | { v: 'phonePrint'; job: Job }
   | { v: 'rules'; job: Job }
-  | { v: 'session'; job: Job; rules: Rules }
+  | { v: 'session'; job: Job; rules: Rules; atShop: boolean }
   | { v: 'history' }
   | { v: 'printerTest' }
   | { v: 'settings' };
@@ -608,67 +608,99 @@ function Prepare(props: {
 }
 
 // ---------------- Rules ----------------
+const SHOP_RULES: Rules = {
+  ...DEFAULT_RULES,
+  linkTtlMs: MIN_LINK_TTL_MS,
+  liveTtlMs: 60_000,
+  graceMs: MIN_GRACE_MS,
+};
+
 function RulesScreen(props: {
-  settings: Settings;
   rules: Rules;
   onChange: (r: Rules) => void;
-  onNext: () => void;
+  onNext: (atShop: boolean) => void;
   onBack: () => void;
 }) {
   const { tr } = useApp();
   const r = props.rules;
+  const [mode, setMode] = useState<'shop' | 'custom'>('custom');
   const min = tr('unit.min');
   const hour = tr('unit.hour');
   return (
     <Shell title={tr('rules.title')} step={`3 ${tr('step.of')} 4`} onBack={props.onBack}>
-      <Field label={tr('rules.link')}>
-        <Segmented<number>
-          name="link"
-          value={r.linkTtlMs}
-          onChange={(v) => props.onChange({ ...r, linkTtlMs: v })}
-          options={[
-            { value: 300_000, label: `5 ${min}` },
-            { value: 1_800_000, label: `30 ${min}` },
-            { value: 7_200_000, label: `2 ${hour}` },
-            { value: 86_400_000, label: `24 ${hour}` },
-          ]}
-        />
-      </Field>
-      <Field label={tr('rules.live')}>
-        <Segmented<number>
-          name="live"
-          value={r.liveTtlMs}
-          onChange={(v) => props.onChange({ ...r, liveTtlMs: v })}
-          options={[
-            { value: 60_000, label: `1 ${min}` },
-            { value: 120_000, label: `2 ${min}` },
-            { value: 300_000, label: `5 ${min}` },
-          ]}
-        />
-      </Field>
-      <Field label={tr('rules.prints')}>
-        <Segmented<number>
-          name="prints"
-          value={r.printLimit}
-          onChange={(v) => props.onChange({ ...r, printLimit: v })}
-          options={[
-            { value: 1, label: '1' },
-            { value: 2, label: '2' },
-            { value: 3, label: '3' },
-          ]}
-        />
-      </Field>
-      <Toggle
-        label={tr('rules.destroy')}
-        value={r.destroyAfterPrint}
-        onChange={(v) => props.onChange({ ...r, destroyAfterPrint: v })}
-        onText={tr('rules.on')}
-        offText={tr('rules.off')}
-        testId="destroy-after"
+      <Segmented<'shop' | 'custom'>
+        name="mode-link"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: 'shop', label: tr('rules.shop') },
+          { value: 'custom', label: tr('rules.custom') },
+        ]}
       />
+      {mode === 'shop' ? (
+        <section className="card notch">
+          <strong>{tr('rules.short')}</strong>
+          <p>{tr('rules.share')}</p>
+          <p>{tr('rules.leave')}</p>
+          <p className="muted small">{tr('rules.retry')}</p>
+        </section>
+      ) : (
+        <>
+          <Field label={tr('rules.link')}>
+            <Segmented<number>
+              name="link"
+              value={r.linkTtlMs}
+              onChange={(v) => props.onChange({ ...r, linkTtlMs: v })}
+              options={[
+                { value: MIN_LINK_TTL_MS, label: `5 ${min}` },
+                { value: 1_800_000, label: `30 ${min}` },
+                { value: 7_200_000, label: `2 ${hour}` },
+                { value: 86_400_000, label: `24 ${hour}` },
+              ]}
+            />
+          </Field>
+          <Field label={tr('rules.live')}>
+            <Segmented<number>
+              name="live"
+              value={r.liveTtlMs}
+              onChange={(v) => props.onChange({ ...r, liveTtlMs: v })}
+              options={[
+                { value: SHOP_RULES.liveTtlMs, label: `1 ${min}` },
+                { value: 120_000, label: `2 ${min}` },
+                { value: 300_000, label: `5 ${min}` },
+              ]}
+            />
+          </Field>
+          <Field label={tr('rules.prints')}>
+            <Segmented<number>
+              name="prints"
+              value={r.printLimit}
+              onChange={(v) => props.onChange({ ...r, printLimit: v })}
+              options={[
+                { value: 1, label: '1' },
+                { value: 2, label: '2' },
+                { value: 3, label: '3' },
+              ]}
+            />
+          </Field>
+          <Toggle
+            label={tr('rules.destroy')}
+            value={r.destroyAfterPrint}
+            onChange={(v) => props.onChange({ ...r, destroyAfterPrint: v })}
+            onText={tr('rules.on')}
+            offText={tr('rules.off')}
+            testId="destroy-after"
+          />
+        </>
+      )}
       <p className="muted small">{tr('rules.capture')}</p>
       <div className="sticky">
-        <Button kind="primary" full onClick={props.onNext} testId="rules-lock">
+        <Button
+          kind="primary"
+          full
+          onClick={() => props.onNext(mode === 'shop')}
+          testId="rules-lock"
+        >
           {tr('rules.lock')}
         </Button>
       </div>
@@ -682,6 +714,7 @@ type Stage = { s: 'building'; done: number; total: number } | { s: 'running' };
 function SessionScreen(props: {
   job: Job;
   rules: Rules;
+  atShop: boolean;
   settings: Settings;
   onExit: () => void;
   onReceipt: (r: Receipt) => void;
@@ -690,6 +723,7 @@ function SessionScreen(props: {
   const [stage, setStage] = useState<Stage>({ s: 'building', done: 0, total: 1 });
   const [live, setLive] = useState<LiveState | null>(null);
   const [copied, setCopied] = useState(false);
+  const [shareFailed, setShareFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const session = useRef<OwnerSession | null>(null);
   const createdAt = useRef(Date.now());
@@ -704,6 +738,14 @@ function SessionScreen(props: {
       if (!cancelled) setLive(st);
     });
     session.current = s;
+    const onLeave = (): void => s.endIfApproved();
+    const onVisibility = (): void => {
+      if (document.hidden) onLeave();
+    };
+    if (props.atShop) {
+      document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('pagehide', onLeave);
+    }
     (async () => {
       try {
         const built = await buildSheets(
@@ -725,6 +767,8 @@ function SessionScreen(props: {
     })();
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onLeave);
       s.dispose();
     };
   }, [attempt]);
@@ -772,7 +816,7 @@ function SessionScreen(props: {
   const remaining =
     live?.remainingMs === null || live === null
       ? null
-      : Math.max(0, (live.remainingMs ?? 0) - (now - live.receivedAt));
+      : Math.max(0, live.remainingMs - Math.max(0, now - live.receivedAt));
 
   if (stage.s === 'building') {
     return (
@@ -804,9 +848,11 @@ function SessionScreen(props: {
           {tr('session.error')}
         </p>
         <p>{translate(settings.lang, key) ?? tr('session.errorNETWORK')}</p>
-        <Button kind="primary" full onClick={() => setAttempt((a) => a + 1)}>
-          {tr('session.retry')}
-        </Button>
+        {live.error !== 'UNCONFIRMED' && (
+          <Button kind="primary" full onClick={() => setAttempt((a) => a + 1)}>
+            {tr('session.retry')}
+          </Button>
+        )}
       </Shell>
     );
   }
@@ -825,7 +871,9 @@ function SessionScreen(props: {
     return (
       <Takeover
         requests={live.requests}
+        atShop={props.atShop}
         onApprove={async (id) => {
+          if (props.atShop && document.hidden) return;
           buzz(settings, [30, 60, 30]);
           await session.current?.approve(id);
         }}
@@ -836,6 +884,13 @@ function SessionScreen(props: {
       />
     );
   }
+
+  if (live.link === null)
+    return (
+      <Shell title={tr('session.title')}>
+        <progress className="progress" />
+      </Shell>
+    );
 
   if (live.phase === 'live') {
     return (
@@ -860,7 +915,8 @@ function SessionScreen(props: {
             {live.printsDone} {tr('step.of')} {props.rules.printLimit}
           </dd>
         </dl>
-        <p className="muted small">{tr('live.keepOpen')}</p>
+        <p className="muted small">{tr(props.atShop ? 'rules.leave' : 'live.keepOpen')}</p>
+        <p>{tr('live.check')}</p>
         <div className="sticky">
           <Button
             kind="danger"
@@ -879,22 +935,22 @@ function SessionScreen(props: {
   }
 
   // armed: link + QR
-  const link = live.link ?? '';
+  const link = live.link;
   return (
     <Shell title={tr('session.title')} step={`4 ${tr('step.of')} 4`}>
       <h2 className="h2">{tr('session.ready')}</h2>
-      <div className="qrbox">
-        <Qr text={link} label={tr('session.ready')} />
-      </div>
-      <code className="link" data-testid="share-link">
-        {link}
-      </code>
+      <p className="muted">{tr('session.linkNote')}</p>
       <div className="row">
         {typeof navigator.share === 'function' ? (
           <Button
             kind="primary"
+            testId="share-only-link"
             onClick={() => {
-              void navigator.share({ url: link }).catch(() => undefined);
+              setShareFailed(false);
+              void navigator.share({ url: link }).catch((err: unknown) => {
+                if (!(err instanceof DOMException && err.name === 'AbortError'))
+                  setShareFailed(true);
+              });
             }}
           >
             {tr('session.share')}
@@ -902,12 +958,17 @@ function SessionScreen(props: {
         ) : null}
         <Button
           onClick={() => {
+            setShareFailed(false);
+            if (!navigator.clipboard?.writeText) {
+              setShareFailed(true);
+              return;
+            }
             void navigator.clipboard.writeText(link).then(
               () => {
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               },
-              () => undefined,
+              () => setShareFailed(true),
             );
           }}
           testId="copy-link"
@@ -915,7 +976,14 @@ function SessionScreen(props: {
           {copied ? tr('session.copied') : tr('session.copy')}
         </Button>
       </div>
-      <p className="muted">{tr('session.linkNote')}</p>
+      {shareFailed && (
+        <p role="alert" className="warn">
+          {tr('session.shareFailed')}
+        </p>
+      )}
+      <code className="link" data-testid="share-link">
+        {link}
+      </code>
       <p className="muted num">
         {tr('session.valid')} {remaining === null ? '' : fmt(remaining)}
       </p>
@@ -931,6 +999,9 @@ function SessionScreen(props: {
       >
         {tr('session.cancel')}
       </Button>
+      <div className="qrbox">
+        <Qr text={link} label={tr('session.ready')} />
+      </div>
     </Shell>
   );
 }
@@ -962,6 +1033,7 @@ function fmt(ms: number): string {
 
 function Takeover(props: {
   requests: LiveState['requests'];
+  atShop: boolean;
   onApprove: (id: string) => void;
   onDeny: (id: string) => void;
 }) {
@@ -977,6 +1049,7 @@ function Takeover(props: {
       <h1 id="tk-title" className="title">
         {tr('approve.title')}
       </h1>
+      {props.atShop && <p className="muted small">{tr('rules.leave')}</p>}
       {props.requests.length > 1 ? <p className="warn">{tr('approve.multiple')}</p> : null}
       {props.requests.map((r) => (
         <section key={r.reqId} className="req card notch" data-testid="request">
@@ -1226,10 +1299,11 @@ export function App() {
     case 'rules':
       body = (
         <RulesScreen
-          settings={settings}
           rules={rules}
           onChange={setRules}
-          onNext={() => setView({ v: 'session', job: view.job, rules })}
+          onNext={(atShop) =>
+            setView({ v: 'session', job: view.job, rules: atShop ? SHOP_RULES : rules, atShop })
+          }
           onBack={() => setView({ v: 'prepare', job: view.job })}
         />
       );
@@ -1240,6 +1314,7 @@ export function App() {
           key={view.job.ref}
           job={view.job}
           rules={view.rules}
+          atShop={view.atShop}
           settings={settings}
           onExit={() => {
             closeJob(view.job);

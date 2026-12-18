@@ -60,7 +60,16 @@ export function HoldButton(props: {
     start.current = performance.now();
     raf.current = requestAnimationFrame(tick);
   };
-  useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  useEffect(() => {
+    const interrupt = (): void => {
+      if (document.hidden) stop();
+    };
+    document.addEventListener('visibilitychange', interrupt);
+    return () => {
+      cancelAnimationFrame(raf.current);
+      document.removeEventListener('visibilitychange', interrupt);
+    };
+  }, []);
 
   return (
     <button

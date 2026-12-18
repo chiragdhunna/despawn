@@ -39,6 +39,78 @@ async function settle(): Promise<void> {
 }
 
 describe('complete flow in real browsers', () => {
+  it('shares only a link, allows retries and ends shop access when the owner leaves', async () => {
+    const o = await newPages(browser);
+    const s = await newPages(browser);
+    const replay = await newPages(browser);
+    try {
+      await o.page.setViewportSize({ width: 360, height: 740 });
+      await o.page.addInitScript(() => {
+        Object.defineProperty(navigator, 'share', {
+          value: async (data: ShareData) => {
+            const link = document.querySelector('[data-testid=share-link]')?.textContent;
+            document.body.dataset.linkOnly = String(
+              Object.keys(data).join() === 'url' && !!link && data.url === link,
+            );
+          },
+        });
+      });
+      await stubPrint(s.page);
+      await o.page.goto(`${srv.url}/app/`);
+      await o.page.setInputFiles('[data-testid=file-input]', pdf());
+      await o.page.getByTestId('prepare-continue').click();
+      await o.page.getByTestId('mode-link-shop').click();
+      const creation = o.page.waitForRequest(
+        (r) => r.method() === 'POST' && r.url().endsWith('/v1/sessions'),
+      );
+      await o.page.getByTestId('rules-lock').click();
+      const rules = (await creation).postDataJSON() as Record<string, unknown>;
+      expect([
+        rules.linkTtlMs,
+        rules.liveTtlMs,
+        rules.printLimit,
+        rules.destroyAfterPrint,
+        rules.graceMs,
+      ]).toEqual([300000, 60000, 1, true, 0]);
+      await o.page.getByTestId('share-only-link').click();
+      expect(await o.page.locator('body').getAttribute('data-link-only')).toBe('true');
+      const link = (await o.page.getByTestId('share-link').innerText()).trim();
+      const hidePhone = (hidden: boolean) =>
+        o.page.evaluate((value) => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, hidden);
+      await hidePhone(true);
+      await s.page.goto(link);
+      await o.page.getByTestId('takeover').waitFor();
+      await hidePhone(false);
+      await holdApprove(o.page);
+      await s.page.waitForSelector('[data-screen=ready]');
+      await s.page.getByRole('button', { name: 'Print', exact: true }).click();
+      await s.page.getByRole('button', { name: 'Print again' }).click();
+      await s.page.waitForSelector('[data-screen=confirm]');
+      await hidePhone(true);
+      await s.page.waitForSelector('[data-screen=destroyed]', { timeout: 8000 });
+      expect((await browserResidue(s.page)).images).toEqual(['logo']);
+      await hidePhone(false);
+      await o.page.getByTestId('receipt').waitFor();
+      expect(await o.page.getByTestId('receipt-prints').innerText()).toBe('0');
+      expect(await o.page.getByTestId('receipt-shopwipe').getAttribute('class')).toBe('ok');
+      await settle();
+      expect(await srv.inspect()).toEqual({ sessions: 0, blobs: 0 });
+      let downloads = 0;
+      replay.page.on('request', (r) => {
+        if (r.url().includes('/blob')) downloads++;
+      });
+      await replay.page.goto(link);
+      await replay.page.waitForSelector('[data-screen=invalid], [data-screen=lost]');
+      expect(downloads).toBe(0);
+      expect(await replay.page.locator('#print-root').count()).toBe(0);
+    } finally {
+      await Promise.all([o.ctx.close(), s.ctx.close(), replay.ctx.close()]);
+    }
+  });
+
   it('imports a PDF, shows the code on both screens, approves, renders, prints and wipes', async () => {
     const o = await newPages(browser);
     const s = await newPages(browser);
