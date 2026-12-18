@@ -25,7 +25,7 @@ const en = {
   'ready.capture':
     'The print preview shows the watermarked document. The browser may let someone save or capture it.',
   'ready.ownerOffline': "The owner's phone is not responding. This page will wipe itself soon.",
-  'printing.title': 'Sending to printer. Take the pages from the tray.',
+  'printing.title': 'Choose the printer, then return here to confirm.',
   'confirm.title': 'Did the pages print?',
   'confirm.yes': 'Yes, printed',
   'confirm.again': 'Print again',
@@ -84,7 +84,7 @@ const hi: Record<StringKey, string> = {
   'ready.capture':
     'प्रिंट प्रीव्यू में वॉटरमार्क वाला दस्तावेज़ दिखता है। ब्राउज़र उसे सहेजने या उसकी तस्वीर लेने दे सकता है।',
   'ready.ownerOffline': 'मालिक का फ़ोन जवाब नहीं दे रहा। यह पेज जल्दी ही अपने आप मिट जाएगा।',
-  'printing.title': 'प्रिंटर को भेजा जा रहा है। ट्रे से पेज ले लें।',
+  'printing.title': 'प्रिंटर चुनें और फिर पुष्टि करने के लिए यहाँ लौटें।',
   'confirm.title': 'क्या पेज प्रिंट हुए?',
   'confirm.yes': 'हाँ, प्रिंट हो गए',
   'confirm.again': 'फिर से प्रिंट करें',

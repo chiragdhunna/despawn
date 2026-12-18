@@ -430,6 +430,8 @@ export class ViewerSession {
       this.printStartedSent = true;
       this.send({ v: 1, t: 'printStarted' });
     }
+    // A retry must retire the previous confirmation before the next dialog opens.
+    this.ui.printing();
     this.ui.setPrintActive(true);
     this.printTimer = window.setTimeout(() => this.toConfirm(), PRINT_FALLBACK_MS);
     try {

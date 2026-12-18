@@ -160,6 +160,8 @@ describe('shop print entry points', () => {
     await s.page.getByRole('button', { name: 'Print', exact: true }).click();
     await closePrintDialog(s.page);
     await s.page.getByRole('button', { name: 'Print again' }).click();
+    expect(await s.page.locator('[data-screen=printing]').count()).toBe(1);
+    expect(await s.page.getByRole('button', { name: 'Yes, printed' }).count()).toBe(0);
     expect(
       await s.page.evaluate(() => (window as unknown as { __printCalls: number }).__printCalls),
     ).toBe(2);
