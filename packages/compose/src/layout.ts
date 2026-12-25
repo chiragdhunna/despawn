@@ -1,6 +1,6 @@
 import { CARD_MM, mmToPx } from './paper.js';
 
-export type LayoutKind = 'full' | 'fit' | 'idcard';
+export type LayoutKind = 'full' | 'fit' | 'two' | 'idcard';
 
 export interface SourceSize {
   readonly width: number;
@@ -30,6 +30,7 @@ function contain(src: SourceSize, boxW: number, boxH: number): { w: number; h: n
  * Where each source goes on one sheet.
  * - full: the single source fills the sheet (aspect ratio kept, no margin)
  * - fit: the single source fits inside a 10 mm margin
+ * - two: up to two sources in equal cells along the sheet's longer side, inside a 10 mm margin
  * - idcard: every source is scaled to card width (85.6 mm), stacked and centred, at actual size
  */
 export function computePlacements(
@@ -56,6 +57,27 @@ export function computePlacements(
         height: box.h,
       },
     ];
+  }
+  if (kind === 'two') {
+    const margin = mmToPx(10, sheet.dpi);
+    const gap = mmToPx(8, sheet.dpi);
+    const sideBySide = sheet.width > sheet.height;
+    const innerW = sheet.width - 2 * margin;
+    const innerH = sheet.height - 2 * margin;
+    const cellW = sideBySide ? (innerW - gap) / 2 : innerW;
+    const cellH = sideBySide ? innerH : (innerH - gap) / 2;
+    return sources.slice(0, 2).map((src, i) => {
+      const box = contain(src, cellW, cellH);
+      const cellX = margin + (sideBySide ? i * (cellW + gap) : 0);
+      const cellY = margin + (sideBySide ? 0 : i * (cellH + gap));
+      return {
+        source: i,
+        x: Math.round(cellX + (cellW - box.w) / 2),
+        y: Math.round(cellY + (cellH - box.h) / 2),
+        width: box.w,
+        height: box.h,
+      };
+    });
   }
   // idcard
   const gap = mmToPx(10, sheet.dpi);

@@ -19,9 +19,11 @@ export {
 } from './watermark.js';
 export {
   applyMode,
+  applyTone,
   composeSheet,
   drawWatermark,
   encodeCanvas,
+  toneTable,
   trimSource,
   type ColorMode,
   type ComposeOptions,
