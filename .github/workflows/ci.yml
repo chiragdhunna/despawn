@@ -12,7 +12,7 @@ permissions:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -54,8 +54,8 @@ jobs:
       - name: Install Chromium and system libraries
         run: pnpm --filter @despawn/e2e exec playwright-core install --with-deps chromium
 
-      - name: Build and test in Chromium
-        run: pnpm e2e
+      - name: Build and test in Chromium, and print from Firefox
+        run: GECKODRIVER_PATH="$GECKOWEBDRIVER/geckodriver" pnpm e2e
 
       - name: Check the viewer bundle
         run: pnpm check:viewer

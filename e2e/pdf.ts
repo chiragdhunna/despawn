@@ -3,7 +3,14 @@ import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright-core';
 import { expect } from 'vitest';
 
-type PdfPage = { width: number; height: number; images: number; hasText: boolean; white: boolean };
+type PdfPage = {
+  width: number;
+  height: number;
+  images: number;
+  hasText: boolean;
+  white: boolean;
+  redMm?: [number, number] | null;
+};
 
 const MM_PER_INCH = 25.4;
 const script = fileURLToPath(new URL('./inspect-pdf.py', import.meta.url));
@@ -46,6 +53,16 @@ export async function printPdf(
   }
 }
 
+export function inspectPdf(pdf: Buffer, measureRed = false): PdfPage[] {
+  return JSON.parse(
+    execFileSync(
+      process.env.DESPAWN_E2E_PYTHON ?? 'python',
+      [script, ...(measureRed ? ['--red'] : [])],
+      { input: pdf, encoding: 'utf8' },
+    ),
+  ) as PdfPage[];
+}
+
 /** Checks that every PDF sheet has the correct size, only the raster, and no browser headers. */
 export function expectPrintPdf(
   pdf: Buffer,
@@ -54,12 +71,7 @@ export function expectPrintPdf(
   context?: string,
   blank = false,
 ): void {
-  const pages = JSON.parse(
-    execFileSync(process.env.DESPAWN_E2E_PYTHON ?? 'python', [script], {
-      input: pdf,
-      encoding: 'utf8',
-    }),
-  ) as PdfPage[];
+  const pages = inspectPdf(pdf);
   expect(pages, context).toHaveLength(count);
   pages.forEach((sheet, i) => {
     const label = `${context ?? 'PDF'}, sheet ${i + 1}`;
