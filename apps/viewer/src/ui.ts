@@ -1,5 +1,6 @@
 import { mountPrintLayer, type PaperSize, type PrintLayer } from '@despawn/compose';
-import logoUrl from '../../../assets/logo/logo-dark.svg';
+import logoOnDark from '../../../assets/logo/logo-dark.svg';
+import logoOnLight from '../../../assets/logo/logo-light.svg';
 import { t, type Lang, type StringKey } from './i18n.js';
 
 const SEGMENTS = 20;
@@ -56,11 +57,17 @@ export class Ui {
     this.root.lang = this.lang;
 
     const header = el('header', 'bar');
+    const brand = el('picture');
+    const light = el('source');
+    light.media = '(prefers-color-scheme: light)';
+    light.srcset = logoOnLight;
     const logo = el('img', 'logo');
-    logo.src = logoUrl;
+    logo.src = logoOnDark;
     logo.alt = 'Despawn';
     logo.height = 28;
-    header.appendChild(logo);
+    brand.appendChild(light);
+    brand.appendChild(logo);
+    header.appendChild(brand);
     const langs = el('div', 'langs');
     for (const l of ['en', 'hi'] as const) {
       const b = el(
