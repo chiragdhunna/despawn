@@ -26,6 +26,7 @@ import {
   type TerminalReason,
 } from '@despawn/protocol';
 import { requestCreationProof } from './creation-proof.js';
+import type { SessionSecrets } from './pending.js';
 
 /** True when the browser allows the encryption this app depends on (HTTPS pages and localhost). */
 export function cryptoAvailable(): boolean {
@@ -70,6 +71,15 @@ export interface StartParams {
   readonly rules: Rules;
 }
 
+/** Lets the app keep an unapproved session across a closed tab. */
+export interface SessionVault {
+  save(secrets: SessionSecrets): void;
+  clear(): void;
+}
+
+/** The relay closes with this code when the session no longer exists. */
+const WS_REFUSED = 1008;
+
 const INITIAL: LiveState = {
   phase: 'creating',
   sessionState: null,
@@ -111,6 +121,7 @@ export class OwnerSession {
   constructor(
     private readonly baseUrl: string,
     private readonly onChange: (s: LiveState) => void,
+    private readonly vault?: SessionVault,
   ) {}
 
   get current(): LiveState {
@@ -141,6 +152,7 @@ export class OwnerSession {
   }
 
   private zeroKey(): void {
+    this.vault?.clear();
     this.fileKeyRaw?.fill(0);
     this.fileKeyRaw = null;
   }
@@ -244,11 +256,13 @@ export class OwnerSession {
         this.fail('UPLOAD_FAILED');
         return;
       }
-      this.set({
-        phase: 'armed',
-        link: `${this.baseUrl}/s/${this.id}#${base64urlEncode(this.linkSecret)}`,
+      this.vault?.save({
+        id: this.id,
+        ownerToken: this.ownerToken,
+        linkSecret: this.linkSecret,
+        fileKey: this.fileKeyRaw,
       });
-      this.connect();
+      this.arm();
     } catch (e) {
       if (this.disposed) {
         this.cleanupRemote();
@@ -262,6 +276,24 @@ export class OwnerSession {
     } finally {
       p.pages.forEach((page) => page.fill(0));
     }
+  }
+
+  /** Continues an uploaded, unapproved session after the tab was closed or discarded. */
+  resume(saved: SessionSecrets): void {
+    this.id = saved.id;
+    this.ownerToken = saved.ownerToken;
+    this.sessionIdBytes = base64urlDecode(saved.id);
+    this.linkSecret = saved.linkSecret.slice();
+    this.fileKeyRaw = saved.fileKey.slice();
+    this.arm();
+  }
+
+  private arm(): void {
+    this.set({
+      phase: 'armed',
+      link: `${this.baseUrl}/s/${this.id}#${base64urlEncode(this.linkSecret)}`,
+    });
+    this.connect();
   }
 
   private wsUrl(): string {
@@ -293,7 +325,7 @@ export class OwnerSession {
         void this.onFrame(e.data);
       }
     });
-    const closed = (): void => {
+    const closed = (e: Event): void => {
       if (this.ws !== ws) {
         return;
       }
@@ -304,6 +336,13 @@ export class OwnerSession {
       if (this.ending) {
         this.stopTimers();
         this.set({ phase: 'error', error: 'UNCONFIRMED' });
+        return;
+      }
+      if ('code' in e && e.code === WS_REFUSED) {
+        // Expired while the phone was away, or the server restarted. Either way the link is dead.
+        this.zeroKey();
+        this.stopTimers();
+        this.set({ phase: 'error', error: 'GONE', link: null, requests: [] });
         return;
       }
       if (this.reconnects++ < 60) {
@@ -447,6 +486,7 @@ export class OwnerSession {
         !this.state.requests.includes(req)
       )
         return false;
+      this.vault?.clear(); // from here a closed tab must end the session, not resume it
       this.send({
         v: 1,
         t: 'approve',

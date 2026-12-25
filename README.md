@@ -107,6 +107,7 @@ pnpm install
 - `pnpm format:check`: Check formatting with Prettier
 - `pnpm typecheck`: Run TypeScript type-checking across workspace
 - `pnpm test`: Run test suites with Vitest
+- `GECKODRIVER_PATH=/path/to/geckodriver pnpm e2e`: Also print from real Firefox (skipped without it; add `FIREFOX_PATH` if Firefox is not on the PATH)
 - `pnpm start`: Run the built relay, owner app and shop viewer on port 8080 (run `pnpm build` first)
 - `pnpm check:viewer`: Verify the built shop viewer is ES2018, small, self-contained and storage-free (run after `pnpm build`)
 - `pnpm e2e`: Build, then run the real-browser end-to-end tests (needs Chromium: `npx playwright-core install chromium`, or set `CHROMIUM_PATH`)

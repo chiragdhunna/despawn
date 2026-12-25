@@ -8,6 +8,7 @@ import {
   mmToPx,
   paperPx,
   tileGeometry,
+  toneTable,
 } from './index.js';
 
 describe('paper', () => {
@@ -26,6 +27,21 @@ describe('computePlacements', () => {
     expect(p!.width).toBe(sheet.width);
     expect(p!.height).toBe(Math.round(sheet.width / 2));
     expect(p!.y).toBeGreaterThan(0);
+  });
+  it('two per sheet: equal cells along the longer side, no overlap, inside the margin', () => {
+    const page = { width: 1654, height: 2339 };
+    const wide = { ...paperPx('A4', 200, true), dpi: 200 };
+    const [left, right] = computePlacements('two', [page, page], wide);
+    expect(left!.x).toBeGreaterThanOrEqual(mmToPx(10, 200));
+    expect(right!.x).toBeGreaterThanOrEqual(left!.x + left!.width);
+    expect(right!.x + right!.width).toBeLessThanOrEqual(wide.width - mmToPx(10, 200));
+    expect([right!.y, right!.width, right!.height]).toEqual([left!.y, left!.width, left!.height]);
+
+    const [top, bottom] = computePlacements('two', [page, page], sheet);
+    expect(bottom!.x).toBe(top!.x);
+    expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+    expect(bottom!.y + bottom!.height).toBeLessThanOrEqual(sheet.height - mmToPx(10, 200));
+    expect(computePlacements('two', [page], sheet)).toEqual([top]);
   });
   it('fit leaves a 10 mm margin', () => {
     const [p] = computePlacements('fit', [{ width: 2000, height: 3000 }], sheet);
@@ -119,6 +135,23 @@ describe('findContentBox', () => {
         10,
       ),
     ).toBeNull();
+  });
+});
+
+describe('toneTable', () => {
+  it('leaves pages alone at zero and never leaves the valid range', () => {
+    expect([...toneTable(0, 0)]).toEqual(Array.from({ length: 256 }, (_, i) => i));
+    const strong = toneTable(0.5, 0.5);
+    expect(strong[0]).toBe(0);
+    expect(strong[255]).toBe(255);
+  });
+  it('contrast pushes light and dark apart, brightness shifts both', () => {
+    const contrast = toneTable(0, 0.3);
+    expect(contrast[60]).toBeLessThan(60);
+    expect(contrast[200]).toBeGreaterThan(200);
+    expect(contrast[128]).toBe(128);
+    expect(toneTable(0.2, 0)[100]).toBe(151);
+    expect(toneTable(-0.2, 0)[100]).toBe(49);
   });
 });
 

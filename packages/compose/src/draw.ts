@@ -16,6 +16,9 @@ export interface ComposeOptions {
   readonly dpi: number;
   readonly layout: LayoutKind;
   readonly mode: ColorMode;
+  /** -0.5 to 0.5, where 0 leaves the pages unchanged. */
+  readonly brightness: number;
+  readonly contrast: number;
   readonly watermark: WatermarkText;
   readonly density: number;
   readonly opacity: number;
@@ -58,6 +61,34 @@ export function trimSource(src: SourceImage): SourceImage {
   const out = newCanvas(w, h);
   ctx2d(out).drawImage(probe, x, y, w, h, 0, 0, w, h);
   return { image: out, width: w, height: h };
+}
+
+/** Lookup table for brightness and contrast, each -0.5 to 0.5. Contrast pivots on middle grey. */
+export function toneTable(brightness: number, contrast: number): Uint8ClampedArray {
+  const table = new Uint8ClampedArray(256);
+  const gain = contrast >= 0 ? 1 + contrast * 4 : 1 + contrast;
+  for (let i = 0; i < 256; i++) table[i] = (i - 128) * gain + 128 + brightness * 255;
+  return table;
+}
+
+/** Adjusts one placed page, so the paper around it stays white. */
+export function applyTone(
+  c: HTMLCanvasElement,
+  area: { x: number; y: number; width: number; height: number },
+  brightness: number,
+  contrast: number,
+): void {
+  if (brightness === 0 && contrast === 0) return;
+  const table = toneTable(brightness, contrast);
+  const ctx = ctx2d(c);
+  const img = ctx.getImageData(area.x, area.y, area.width, area.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = table[d[i] ?? 0] ?? 0;
+    d[i + 1] = table[d[i + 1] ?? 0] ?? 0;
+    d[i + 2] = table[d[i + 2] ?? 0] ?? 0;
+  }
+  ctx.putImageData(img, area.x, area.y);
 }
 
 export function applyMode(c: HTMLCanvasElement, mode: ColorMode): void {
@@ -176,6 +207,7 @@ export function composeSheet(
       continue;
     }
     ctx.drawImage(src.image, p.x, p.y, p.width, p.height);
+    applyTone(sheet, p, o.brightness, o.contrast);
     if (o.layout === 'idcard') {
       drawCropMarks(ctx, p.x, p.y, p.width, p.height, o.dpi);
     }

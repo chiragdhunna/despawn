@@ -20,6 +20,13 @@ import {
 import { Button, Field, HoldButton, LifeBar, Segmented, Toggle, useNow } from './components.js';
 import { translate, type Key } from './i18n.js';
 import { MaskEditor } from './MaskEditor.js';
+import {
+  clearPending,
+  holdSession,
+  loadPending,
+  savePending,
+  type PendingSession,
+} from './pending.js';
 import { PhonePrint } from './PhonePrint.js';
 import { PrinterTest } from './PrinterTest.js';
 import {
@@ -32,6 +39,7 @@ import {
   type PrepareOptions,
 } from './pipeline.js';
 import { Qr } from './qr.js';
+import { arrivedFromShare, takeSharedFile } from './share-target.js';
 import { OwnerSession, cryptoAvailable, type LiveState } from './session.js';
 import {
   addReceipt,
@@ -44,7 +52,8 @@ import {
   type Settings,
   type Theme,
 } from './store.js';
-import logoMark from '../../../assets/logo/logo-dark.svg';
+import logoOnDark from '../../../assets/logo/logo-dark.svg';
+import logoOnLight from '../../../assets/logo/logo-light.svg';
 
 interface Job {
   source: Source;
@@ -61,6 +70,7 @@ type View =
   | { v: 'phonePrint'; job: Job }
   | { v: 'rules'; job: Job }
   | { v: 'session'; job: Job; rules: Rules; atShop: boolean }
+  | { v: 'resumed'; saved: PendingSession }
   | { v: 'history' }
   | { v: 'printerTest' }
   | { v: 'settings' };
@@ -81,6 +91,24 @@ function buzz(settings: Settings, pattern: number | number[]): void {
   if (settings.haptics && typeof navigator.vibrate === 'function') navigator.vibrate(pattern);
 }
 
+/** The wordmark has a version for each background; "system" follows the phone like the colours do. */
+function Logo() {
+  const { theme } = useApp().settings;
+  return (
+    <picture className="logo-box">
+      {theme === 'system' ? (
+        <source media="(prefers-color-scheme: light)" srcSet={logoOnLight} />
+      ) : null}
+      <img
+        className="logo"
+        src={theme === 'paper' ? logoOnLight : logoOnDark}
+        alt="Despawn"
+        height={26}
+      />
+    </picture>
+  );
+}
+
 function Shell(props: {
   title?: string;
   step?: string;
@@ -97,7 +125,7 @@ function Shell(props: {
             ‹
           </button>
         ) : (
-          <img className="logo" src={logoMark} alt="Despawn" height={26} />
+          <Logo />
         )}
         <div className="bar-title">{props.title ?? ''}</div>
         {props.step !== undefined ? <span className="muted num">{props.step}</span> : null}
@@ -424,11 +452,16 @@ function Prepare(props: {
           name="layout"
           value={o.layout}
           onChange={(v) =>
-            props.onChange({ ...o, layout: v, landscape: v === 'idcard' ? false : o.landscape })
+            props.onChange({
+              ...o,
+              layout: v,
+              landscape: v === 'two' ? true : v === 'idcard' ? false : o.landscape,
+            })
           }
           options={[
             { value: 'full', label: tr('prepare.layoutFull') },
             { value: 'fit', label: tr('prepare.layoutFit') },
+            { value: 'two', label: tr('prepare.layoutTwo') },
             { value: 'idcard', label: tr('prepare.layoutCard') },
           ]}
         />
@@ -474,6 +507,20 @@ function Prepare(props: {
           ]}
         />
       </Field>
+      {(['brightness', 'contrast'] as const).map((name) => (
+        <Field key={name} label={tr(`prepare.${name}`)}>
+          <input
+            type="range"
+            min={-0.5}
+            max={0.5}
+            step={0.05}
+            value={o[name]}
+            onChange={(e) => set(name, Number(e.target.value))}
+            aria-label={tr(`prepare.${name}`)}
+            data-testid={name}
+          />
+        </Field>
+      ))}
       <Field label={tr('prepare.purpose')}>
         <select
           className="input"
@@ -712,7 +759,10 @@ function RulesScreen(props: {
 type Stage = { s: 'building'; done: number; total: number } | { s: 'running' };
 
 function SessionScreen(props: {
-  job: Job;
+  jobRef: string;
+  purpose: string;
+  /** The document to lock, or the saved session to continue. */
+  from: { job: Job } | { saved: PendingSession };
   rules: Rules;
   atShop: boolean;
   settings: Settings;
@@ -720,7 +770,10 @@ function SessionScreen(props: {
   onReceipt: (r: Receipt) => void;
 }) {
   const { tr, settings } = useApp();
-  const [stage, setStage] = useState<Stage>({ s: 'building', done: 0, total: 1 });
+  const { from } = props;
+  const [stage, setStage] = useState<Stage>(
+    'saved' in from ? { s: 'running' } : { s: 'building', done: 0, total: 1 },
+  );
   const [live, setLive] = useState<LiveState | null>(null);
   const [copied, setCopied] = useState(false);
   const [shareFailed, setShareFailed] = useState(false);
@@ -732,11 +785,27 @@ function SessionScreen(props: {
 
   useEffect(() => {
     let cancelled = false;
-    createdAt.current = Date.now();
+    createdAt.current = 'saved' in from ? from.saved.createdAt : Date.now();
     savedReceipt.current = false;
-    const s = new OwnerSession(window.location.origin, (st) => {
-      if (!cancelled) setLive(st);
-    });
+    const releaseTab = holdSession();
+    const s = new OwnerSession(
+      window.location.origin,
+      (st) => {
+        if (!cancelled) setLive(st);
+      },
+      {
+        save: (secrets) =>
+          void savePending({
+            ...secrets,
+            ref: props.jobRef,
+            purpose: props.purpose,
+            atShop: props.atShop,
+            rules: props.rules,
+            createdAt: Date.now(),
+          }),
+        clear: () => void clearPending(),
+      },
+    );
     session.current = s;
     const onLeave = (): void => s.endIfApproved();
     const onVisibility = (): void => {
@@ -747,15 +816,15 @@ function SessionScreen(props: {
       window.addEventListener('pagehide', onLeave);
     }
     (async () => {
+      if ('saved' in from) {
+        s.resume(from.saved);
+        return;
+      }
       try {
-        const built = await buildSheets(
-          props.job.source,
-          props.job.options,
-          props.job.ref,
-          (done, total) => {
-            if (!cancelled) setStage({ s: 'building', done, total });
-          },
-        );
+        const { source, options } = from.job;
+        const built = await buildSheets(source, options, props.jobRef, (done, total) => {
+          if (!cancelled) setStage({ s: 'building', done, total });
+        });
         if (cancelled) return;
         setStage({ s: 'running' });
         await s.start({ pages: built.pages, manifest: built.manifest, rules: props.rules });
@@ -770,6 +839,7 @@ function SessionScreen(props: {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onLeave);
       s.dispose();
+      releaseTab();
     };
   }, [attempt]);
 
@@ -802,8 +872,8 @@ function SessionScreen(props: {
       savedReceipt.current = true;
       buzz(settings, [40, 40, 40]);
       props.onReceipt({
-        ref: props.job.ref,
-        purpose: props.job.options.purpose,
+        ref: props.jobRef,
+        purpose: props.purpose,
         createdAt: createdAt.current,
         endedAt: live.destroyed.at,
         reason: live.destroyed.reason,
@@ -848,7 +918,7 @@ function SessionScreen(props: {
           {tr('session.error')}
         </p>
         <p>{translate(settings.lang, key) ?? tr('session.errorNETWORK')}</p>
-        {live.error !== 'UNCONFIRMED' && (
+        {live.error !== 'UNCONFIRMED' && 'job' in from && (
           <Button kind="primary" full onClick={() => setAttempt((a) => a + 1)}>
             {tr('session.retry')}
           </Button>
@@ -860,7 +930,7 @@ function SessionScreen(props: {
     return (
       <ReceiptScreen
         live={live}
-        job={props.job}
+        jobRef={props.jobRef}
         createdAt={createdAt.current}
         onDone={props.onExit}
       />
@@ -897,7 +967,7 @@ function SessionScreen(props: {
       <Shell title={tr('live.title')}>
         <div className="row between">
           <span className="muted">
-            {tr('session.title')} {props.job.ref}
+            {tr('session.title')} {props.jobRef}
           </span>
           <span className={live.online ? 'ok' : 'warn'}>
             {live.online ? '●' : tr('session.offline')}
@@ -1089,7 +1159,7 @@ function Takeover(props: {
 
 function ReceiptScreen(props: {
   live: LiveState;
-  job: Job;
+  jobRef: string;
   createdAt: number;
   onDone: () => void;
 }) {
@@ -1103,7 +1173,7 @@ function ReceiptScreen(props: {
       <div className="dissolve" data-testid="receipt">
         <h1 className="title">{tr('receipt.title')}</h1>
         <p className="muted num">
-          {tr('session.title')} {props.job.ref}
+          {tr('session.title')} {props.jobRef}
         </p>
         <dl className="kv">
           <dt>{tr('receipt.created')}</dt>
@@ -1237,6 +1307,23 @@ export function App() {
     root.lang = settings.lang;
   }, [settings.theme, settings.lang]);
 
+  // Pick up a file from Android's share sheet, or a session that outlived its tab.
+  useEffect(() => {
+    if (!cryptoAvailable()) return;
+    const enter = (next: View): void => setView((now) => (now.v === 'home' ? next : now));
+    void (async () => {
+      if (arrivedFromShare()) {
+        const file = await takeSharedFile().catch(() => null);
+        if (file !== null) {
+          enter({ v: 'import', file });
+          return;
+        }
+      }
+      const saved = await loadPending();
+      if (saved !== null) enter({ v: 'resumed', saved });
+    })();
+  }, []);
+
   const closeJob = (job: Job): void => job.source.destroy();
 
   let body: ReactNode;
@@ -1312,7 +1399,9 @@ export function App() {
       body = (
         <SessionScreen
           key={view.job.ref}
-          job={view.job}
+          jobRef={view.job.ref}
+          purpose={view.job.options.purpose}
+          from={{ job: view.job }}
           rules={view.rules}
           atShop={view.atShop}
           settings={settings}
@@ -1320,6 +1409,21 @@ export function App() {
             closeJob(view.job);
             setView({ v: 'home' });
           }}
+          onReceipt={(r) => setReceipts(addReceipt(r))}
+        />
+      );
+      break;
+    case 'resumed':
+      body = (
+        <SessionScreen
+          key={view.saved.id}
+          jobRef={view.saved.ref}
+          purpose={view.saved.purpose}
+          from={{ saved: view.saved }}
+          rules={view.saved.rules}
+          atShop={view.saved.atShop}
+          settings={settings}
+          onExit={() => setView({ v: 'home' })}
           onReceipt={(r) => setReceipts(addReceipt(r))}
         />
       );

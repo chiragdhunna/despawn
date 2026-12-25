@@ -207,7 +207,8 @@ Notes:
 - Installable PWA. The service worker caches the app shell and renderer bundles, never session data.
 - Wake Lock API keeps the screen on during a live session. Web Push (P2) wakes the app for approval.
 - iOS Safari: no share target, limited background execution. The approval screen must be foregrounded, and the docs say so.
-- State that must survive a reload (session ID, owner token, `K`) lives in memory plus an encrypted IndexedDB record that is deleted on any terminal state.
+- Until the owner approves, the state that must survive a reload (session ID, owner token, link secret, `K`) lives in memory plus one IndexedDB record, encrypted with a non-extractable AES-GCM key. It is deleted just before an approval is sent and on cancellation, expiry or any terminal state, so a tab closed after approval ends the session and never resumes it. The document is not stored. Someone who can open this browser profile on the unlocked phone could resume the session, as they could open the original file. A Web Lock keeps a second tab from taking over a running session.
+- Android's share sheet posts the file to the service worker, which holds it in memory until the app page collects it (at most 60 seconds) and never caches it.
 
 ## 7. Shop viewer
 
@@ -342,7 +343,7 @@ Tooling: pnpm workspaces, TypeScript strict, Vite, Vitest, Playwright, Changeset
 |---|---|
 | Crypto | Known-answer tests, tamper tests (flip a bit, reorder, truncate), nonce-uniqueness property test |
 | Protocol | State-machine property tests (fast-check) including wrong-state messages and double approval |
-| E2E | Playwright with two browser contexts (owner and shop) on Chromium, Firefox and WebKit. Asserts no ciphertext before approval, no plaintext on the relay, wipe on every terminal path |
+| E2E | Playwright with two browser contexts (owner and shop) on Chromium, plus the shop page and printing in real Firefox through geckodriver. WebKit is not covered yet. Asserts no ciphertext before approval, no plaintext on the relay, wipe on every terminal path |
 | Print | Headless Chromium `page.pdf()` to verify page size, margins and page count |
 | Old browsers | Manual run on a Windows 7 VM with Chrome 109 before each release |
 | Renderers | Corpus in `e2e/corpus/` and fuzzing in CI |

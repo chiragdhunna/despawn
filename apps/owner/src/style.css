@@ -51,6 +51,12 @@ select {
   font-weight: var(--fw-semibold);
   font-size: var(--fs-lg);
 }
+.logo-box {
+  flex: 1;
+}
+input[type='checkbox'] {
+  accent-color: var(--accent);
+}
 .logo {
   height: 26px;
   width: auto;
