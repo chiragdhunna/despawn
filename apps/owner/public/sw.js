@@ -1,7 +1,32 @@
 // Despawn service worker: caches the app shell so the app opens offline. It never touches
-// /v1/ (sessions) or /s/ (the shop page), and it never stores documents or keys.
+// /v1/ (sessions) or /s/ (the shop page), and it never stores documents or keys. A file shared from
+// Android's share sheet is held in memory only until the app page collects it.
 const CACHE = 'despawn-shell-v1';
 const SHELL = ['/app/', '/app/manifest.webmanifest', '/app/favicon.svg'];
+
+const SHARE_PATH = '/app/share-target';
+let shared = null;
+
+async function receiveShare(request) {
+  try {
+    const file = (await request.formData()).get('file');
+    if (file instanceof File) {
+      shared = file;
+      setTimeout(() => {
+        if (shared === file) shared = null;
+      }, 60_000);
+    }
+  } catch {
+    // not a file share; the app opens on its home screen
+  }
+  return Response.redirect('/app/?shared', 303);
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data !== 'take-shared-file') return;
+  event.ports[0]?.postMessage(shared);
+  shared = null;
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -24,6 +49,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === SHARE_PATH) {
+    event.respondWith(receiveShare(req));
+    return;
+  }
   if (
     req.method !== 'GET' ||
     url.origin !== self.location.origin ||

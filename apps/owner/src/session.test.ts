@@ -11,7 +11,8 @@ import {
 } from '@despawn/crypto';
 import { startServer, type RunningServer } from '@despawn/adapter-node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OwnerSession, type LiveState } from './session.js';
+import type { SessionSecrets } from './pending.js';
+import { OwnerSession, type LiveState, type SessionVault } from './session.js';
 
 const MARKER = 'OWNER-TEST-MARKER-ABCDEFGHIJKLMNOP';
 const RULES = {
@@ -89,12 +90,98 @@ class FakeShop {
   }
 }
 
-function make(): { s: OwnerSession; states: LiveState[] } {
+/** Stands in for the encrypted browser storage. */
+class FakeVault implements SessionVault {
+  saved: SessionSecrets | null = null;
+  save(s: SessionSecrets): void {
+    this.saved = { ...s, linkSecret: s.linkSecret.slice(), fileKey: s.fileKey.slice() };
+  }
+  clear(): void {
+    this.saved = null;
+  }
+}
+
+function make(vault?: SessionVault): { s: OwnerSession; states: LiveState[] } {
   const states: LiveState[] = [];
-  const s = new OwnerSession(srv.url, (x) => states.push(x));
+  const s = new OwnerSession(srv.url, (x) => states.push(x), vault);
   sessions.push(s);
   return { s, states };
 }
+
+describe('a session that outlives its tab', () => {
+  it('resumes in a new tab, still approves the same link, and forgets the key once approved', async () => {
+    srv = await startServer();
+    const vault = new FakeVault();
+    const first = make(vault).s;
+    await first.start({ pages: [pageBytes()], manifest, rules: RULES });
+    await until(() => first.current.online);
+    const link = first.current.link!;
+    const secrets = vault.saved!;
+    expect(secrets.id).toBe(new URL(link).pathname.split('/')[2]);
+
+    // The shop opens the link while the owner's tab is gone.
+    first.dispose();
+    vault.save(secrets);
+    const shop = new FakeShop();
+    await shop.open(link);
+
+    const second = make(vault).s;
+    second.resume(secrets);
+    expect(second.current.link).toBe(link);
+    const req = await until(() => second.current.requests[0]);
+    expect(req.sas).toBe(shop.sas);
+    const approval = second.approve(req.reqId);
+    expect(await approval).toBe(true);
+    expect(vault.saved).toBeNull();
+
+    const rel = await until(() => shop.find('released'));
+    const sid = base64urlDecode(secrets.id);
+    const key = await unwrapFileKey({
+      shopPrivateKey: shop.kp.privateKey,
+      shopPublicRaw: shop.kp.publicKeyRaw,
+      ownerPublicRaw: base64urlDecode(rel.ownerPub as string),
+      sessionId: sid,
+      nonce: base64urlDecode(rel.nonce as string),
+      wrappedKey: base64urlDecode(rel.wrappedKey as string),
+    });
+    const blob = await fetch(
+      `${srv.url}/v1/sessions/${secrets.id}/blob?t=${rel.blobToken as string}`,
+    );
+    const bundle = await decodeBundle({
+      key,
+      sessionId: sid,
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+    });
+    expect(new TextDecoder().decode(bundle.pages[0])).toContain(MARKER);
+  });
+
+  it('forgets the key when the owner cancels', async () => {
+    srv = await startServer();
+    const vault = new FakeVault();
+    const { s } = make(vault);
+    await s.start({ pages: [pageBytes()], manifest, rules: RULES });
+    await until(() => s.current.online);
+    expect(vault.saved).not.toBeNull();
+    await s.kill();
+    expect(vault.saved).toBeNull();
+  });
+
+  it('reports a dead link instead of reconnecting forever', async () => {
+    srv = await startServer();
+    const vault = new FakeVault();
+    const { s } = make(vault);
+    const id = base64urlEncode(new Uint8Array(16));
+    s.resume({
+      id,
+      ownerToken: base64urlEncode(new Uint8Array(32)),
+      linkSecret: new Uint8Array(16),
+      fileKey: new Uint8Array(32),
+    });
+    await until(() => s.current.phase === 'error');
+    expect(s.current).toMatchObject({ error: 'GONE', link: null });
+    expect(vault.saved).toBeNull();
+  });
+});
 
 describe('OwnerSession against the real relay', () => {
   it('allows switching apps to share, then cancels an approval still being wrapped', async () => {

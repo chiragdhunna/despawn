@@ -18,6 +18,8 @@ export interface PrepareOptions {
   landscape: boolean;
   layout: LayoutKind;
   mode: ColorMode;
+  brightness: number;
+  contrast: number;
   purpose: string;
   style: StampStyle;
   density: number;
@@ -41,6 +43,8 @@ export function defaultOptions(
     landscape: firstIsLandscape,
     layout: 'fit',
     mode: 'color',
+    brightness: 0,
+    contrast: 0,
     purpose,
     style: 'selfattested',
     density: 0.5,
@@ -64,10 +68,14 @@ export function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-/** Groups included page indexes into sheets: one sheet per page, or all cards on one sheet. */
+/** Groups included page indexes into sheets: one per page, two per sheet, or all cards on one. */
 export function groupSheets(o: PrepareOptions): number[][] {
   const idx = o.order.filter((i) => o.include[i]);
-  return o.layout === 'idcard' ? (idx.length > 0 ? [idx] : []) : idx.map((i) => [i]);
+  if (o.layout === 'idcard') return idx.length > 0 ? [idx] : [];
+  const perSheet = o.layout === 'two' ? 2 : 1;
+  const sheets: number[][] = [];
+  for (let i = 0; i < idx.length; i += perSheet) sheets.push(idx.slice(i, i + perSheet));
+  return sheets;
 }
 
 export function validateSelection(
@@ -108,6 +116,8 @@ async function sheetFor(
       dpi: sheetDpi,
       layout: o.layout,
       mode: o.mode,
+      brightness: o.brightness,
+      contrast: o.contrast,
       watermark: buildWatermarkText({ purpose: o.purpose, date: todayISO(), ref, style: o.style }),
       density: o.density,
       opacity: o.opacity,
